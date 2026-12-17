@@ -22,8 +22,14 @@ export const RepositoryNodeId = Schema.String.pipe(
 )
 export type RepositoryNodeId = typeof RepositoryNodeId.Type
 
+const POSTGRES_INT32_MAX = 2_147_483_647
+
 export const PullRequestNumber = Schema.Finite.pipe(
-  Schema.check(Schema.isInt(), Schema.isGreaterThan(0)),
+  Schema.check(
+    Schema.isInt(),
+    Schema.isGreaterThan(0),
+    Schema.isLessThanOrEqualTo(POSTGRES_INT32_MAX),
+  ),
   Schema.brand('PullRequestNumber'),
 )
 export type PullRequestNumber = typeof PullRequestNumber.Type
@@ -32,7 +38,11 @@ export const UserId = Schema.NonEmptyString.pipe(Schema.brand('UserId'))
 export type UserId = typeof UserId.Type
 
 export const GitHubUserId = Schema.Finite.pipe(
-  Schema.check(Schema.isInt(), Schema.isGreaterThan(0)),
+  Schema.check(
+    Schema.isInt(),
+    Schema.isGreaterThan(0),
+    Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER),
+  ),
   Schema.brand('GitHubUserId'),
 )
 export type GitHubUserId = typeof GitHubUserId.Type
@@ -127,7 +137,8 @@ export const parseChangeRequestKey = (
     Option.isNone(organizationId) ||
     Option.isNone(installationId) ||
     Option.isNone(repositoryNodeId) ||
-    Option.isNone(pullRequestNumber)
+    Option.isNone(pullRequestNumber) ||
+    prRaw !== String(pullRequestNumber.value)
   ) {
     return Option.none()
   }

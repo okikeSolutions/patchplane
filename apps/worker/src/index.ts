@@ -1,12 +1,10 @@
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as ManagedRuntime from 'effect/ManagedRuntime'
 import type { HealthCheckResponse } from '@patchplane/contracts/schemas'
 import { ChangeRequestEntityLive } from '@patchplane/core/entities/ChangeRequestEntityLive'
 import { OrganizationInboxEntityLive } from '@patchplane/core/entities/OrganizationInboxEntityLive'
-import {
-  AuthorityServiceLive,
-  DefaultAuthorityPolicyConfigLayer,
-} from '@patchplane/core/services/AuthorityService'
+import { AuthorityServiceLive } from '@patchplane/core/services/AuthorityService'
 import { AnalyticsService } from '@patchplane/observability/AnalyticsService'
 import { withObservedSpan } from '@patchplane/observability/Observability'
 import { AuthorityStorePgLive } from '@patchplane/plugins/postgres/authority-store-pg'
@@ -16,18 +14,25 @@ export const WORKER_VERSION = '2.0.0-phase1'
 /**
  * Composable Phase-1 Effect Cluster control-plane entity layer for Cloudflare
  * Workers Paid (`AlchemyCloudflareCluster`) and self-hosted Postgres runners.
- * Requires `Sharding`, `SqlClient`, and `SecureRandom` from the host runtime.
+ * Requires `Sharding`, `SqlClient`, `SecureRandom`, and `AuthorityPolicyConfig`
+ * from the host runtime so self-hosted deployments can supply their own RP ID
+ * and policy settings without hardcoding hosted defaults.
  *
  * @stability unstable
  */
 export const ControlPlaneEntitiesLayer = Layer.mergeAll(
   ChangeRequestEntityLive,
   OrganizationInboxEntityLive,
-).pipe(
-  Layer.provide(AuthorityServiceLive),
-  Layer.provide(DefaultAuthorityPolicyConfigLayer),
-  Layer.provide(AuthorityStorePgLive),
-)
+).pipe(Layer.provide(AuthorityServiceLive), Layer.provide(AuthorityStorePgLive))
+
+/**
+ * Canonical host execution boundary for the control-plane Worker: builds a
+ * scoped `ManagedRuntime` over the composed host layer (raw `Effect.runPromise`
+ * is banned across the repository).
+ */
+export const makeControlPlaneRuntime = <R, E>(
+  layer: Layer.Layer<R, E>,
+): ManagedRuntime.ManagedRuntime<R, E> => ManagedRuntime.make(layer)
 
 export const workerHealthCheck = Effect.fn('Worker.healthCheck')(function* () {
   const analytics = yield* AnalyticsService

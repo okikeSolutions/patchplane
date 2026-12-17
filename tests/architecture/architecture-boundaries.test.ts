@@ -1,6 +1,8 @@
 import { describe, expect, layer } from '@effect/vitest'
 import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
+import * as Predicate from 'effect/Predicate'
+import * as Rec from 'effect/Record'
 import * as Schema from 'effect/Schema'
 import * as Str from 'effect/String'
 import { runEffectScenario } from '@patchplane/testing'
@@ -36,12 +38,35 @@ const FORBIDDEN_CORE_IMPORT_PREFIXES: ReadonlyArray<string> = [
   '@alchemy.run/',
   '@cloudflare/',
   '@effect/platform-cloudflare',
+  '@effect/platform-bun',
   '@effect/sql-pg',
   '@distilled.cloud/',
   '@workos-inc/',
   '@octokit/',
   'pg',
 ]
+
+const FORBIDDEN_WEB_IMPORT_PREFIXES: ReadonlyArray<string> = [
+  '@patchplane/core',
+  '@patchplane/plugins',
+  '@patchplane/worker',
+  '@patchplane/cli',
+  '@patchplane/infra',
+  '@effect/platform-bun',
+  '@effect/sql-pg',
+  'alchemy',
+  '@alchemy.run/',
+]
+
+const FORBIDDEN_WEB_ATTR_NAMES: ReadonlySet<string> = new Set([
+  'style',
+  'srcdoc',
+  'onclick',
+  'onerror',
+  'onload',
+  'onmouseover',
+  'onfocus',
+])
 
 const EffectBoundaryRegistrySchema = Schema.Struct({
   version: Schema.Literal(2),
@@ -51,7 +76,6 @@ const EffectBoundaryRegistrySchema = Schema.Struct({
       file: Schema.NonEmptyString,
       symbol: Schema.NonEmptyString,
       kind: Schema.Literals([
-        'runtime-entry',
         'try-promise',
         'async-boundary',
         'native-promise',
@@ -66,31 +90,128 @@ const decodeBoundaryRegistry = Schema.decodeUnknownEffect(
   Schema.fromJsonString(EffectBoundaryRegistrySchema),
 )
 
+const walkAstNodes = (
+  node: unknown,
+  visit: (record: Readonly<Record<string, unknown>>) => void,
+  visited = new WeakSet<object>(),
+): void => {
+  if (!Predicate.isReadonlyObject(node) || visited.has(node)) {
+    return
+  }
+  visited.add(node)
+  visit(node)
+  for (const [key, value] of Rec.toEntries(node)) {
+    if (key === 'parent') continue
+    if (Arr.isArray(value)) {
+      for (const item of value) {
+        walkAstNodes(item, visit, visited)
+      }
+    } else if (Predicate.isReadonlyObject(value)) {
+      walkAstNodes(value, visit, visited)
+    }
+  }
+}
+
+const extractStaticStringLiteral = (node: unknown): string | undefined => {
+  if (!Predicate.isReadonlyObject(node)) {
+    return undefined
+  }
+  if (node.type === 'Literal' && typeof node.value === 'string') {
+    return node.value
+  }
+  if (node.type === 'TemplateLiteral' && Arr.isArray(node.quasis)) {
+    const parts: Array<string> = []
+    for (const q of node.quasis) {
+      if (
+        Predicate.isReadonlyObject(q) &&
+        Predicate.isReadonlyObject(q.value) &&
+        typeof q.value.raw === 'string'
+      ) {
+        parts.push(q.value.raw)
+      }
+    }
+    return Arr.join(parts, '')
+  }
+  return undefined
+}
+
 const extractImports = (
   file: string,
   source: string,
 ): ReadonlyArray<string> => {
   const parsed = parseSourceAst({ file, source })
   const specifiers: Array<string> = []
-  for (const stmt of parsed.program.body) {
+  walkAstNodes(parsed.program, (node) => {
+    const type = node.type
     if (
-      (stmt.type === 'ImportDeclaration' ||
-        stmt.type === 'ExportAllDeclaration' ||
-        stmt.type === 'ExportNamedDeclaration') &&
-      stmt.source !== null &&
-      stmt.source !== undefined &&
-      typeof stmt.source.value === 'string'
+      (type === 'ImportDeclaration' ||
+        type === 'ExportAllDeclaration' ||
+        type === 'ExportNamedDeclaration') &&
+      Predicate.isReadonlyObject(node.source) &&
+      typeof node.source.value === 'string'
     ) {
-      specifiers.push(stmt.source.value)
+      specifiers.push(node.source.value)
+    } else if (type === 'ImportExpression') {
+      const lit = extractStaticStringLiteral(node.source)
+      if (lit !== undefined) {
+        specifiers.push(lit)
+      }
     }
-  }
+  })
   return specifiers
 }
+
+const scanWebAstForUnsafeSinks = (
+  file: string,
+  source: string,
+): ReadonlyArray<string> => {
+  const parsed = parseSourceAst({ file, source })
+  const violations: Array<string> = []
+  walkAstNodes(parsed.program, (node) => {
+    if (node.type !== 'CallExpression') return
+    if (!Predicate.isReadonlyObject(node.callee)) return
+    const callee = node.callee
+    if (callee.type !== 'MemberExpression') return
+    let propName: string | undefined
+    if (
+      callee.computed === false &&
+      Predicate.isReadonlyObject(callee.property) &&
+      callee.property.type === 'Identifier' &&
+      typeof callee.property.name === 'string'
+    ) {
+      propName = callee.property.name
+    } else if (callee.computed === true) {
+      propName = extractStaticStringLiteral(callee.property)
+    }
+    if (propName === 'style' || propName === 'attrs') {
+      violations.push(`${file}:.${propName}()`)
+      return
+    }
+    if (propName === 'attr' && Arr.isArray(node.arguments)) {
+      const attrName = extractStaticStringLiteral(node.arguments[0])
+      if (attrName !== undefined) {
+        const lower = Str.toLowerCase(Str.trim(attrName))
+        if (
+          FORBIDDEN_WEB_ATTR_NAMES.has(lower) ||
+          Str.startsWith('on')(lower)
+        ) {
+          violations.push(`${file}:.attr('${lower}')`)
+        }
+      }
+    }
+  })
+  return violations
+}
+
+const matchesPrefix = (spec: string, prefix: string): boolean =>
+  spec === prefix ||
+  Str.startsWith(`${prefix}/`)(spec) ||
+  (Str.endsWith('/')(prefix) && Str.startsWith(prefix)(spec))
 
 describe('Phase 0 Mechanical Architecture & Security Scenarios', () => {
   layer(ArchitecturePlatformLayer)((it) => {
     it.effect(
-      'Given all workspace TypeScript source files, When AST import declarations are scanned, Then zero files import banned legacy or unsafe packages (React, Foldkit, Convex, Pi, @alchemy.run/ai, PoolWorker)',
+      'Given all workspace TypeScript source files, When AST static and dynamic imports are scanned, Then zero files import banned legacy or unsafe packages (React, Foldkit, Convex, Pi, @alchemy.run/ai, PoolWorker)',
       () =>
         runEffectScenario(({ given, when, then }) =>
           Effect.gen(function* () {
@@ -107,10 +228,7 @@ describe('Phase 0 Mechanical Architecture & Security Scenarios', () => {
                   const source = yield* readRepoFile(file)
                   for (const spec of extractImports(file, source)) {
                     for (const banned of FORBIDDEN_GLOBAL_IMPORT_PREFIXES) {
-                      if (
-                        spec === banned ||
-                        Str.startsWith(`${banned}/`)(spec)
-                      ) {
+                      if (matchesPrefix(spec, banned)) {
                         found.push(`${file} -> ${spec}`)
                       }
                     }
@@ -132,46 +250,82 @@ describe('Phase 0 Mechanical Architecture & Security Scenarios', () => {
     )
 
     it.effect(
-      'Given vendor-agnostic core packages (domain, contracts, observability, core, testing), When their AST imports are inspected, Then zero cloud, provider, or upward workspace dependencies exist',
+      'Given vendor-agnostic packages and apps/web, When their AST imports are inspected for layer direction and vendor isolation, Then zero vendor SDKs, cross-package relative escapes, or upward workspace dependencies exist',
       () =>
         runEffectScenario(({ given, when, then }) =>
           Effect.gen(function* () {
-            const coreFiles = yield* given(
-              'all source files in vendor-agnostic packages',
-              listWorkspaceSourceFiles.pipe(
-                Effect.map((allFiles) =>
-                  Arr.filter(
-                    allFiles,
-                    (file) =>
-                      Str.startsWith('packages/domain/')(file) ||
-                      Str.startsWith('packages/contracts/')(file) ||
-                      Str.startsWith('packages/observability/')(file) ||
-                      Str.startsWith('packages/core/')(file) ||
-                      Str.startsWith('packages/testing/')(file),
-                  ),
-                ),
-              ),
+            const allFiles = yield* given(
+              'all workspace source files under packages/ and apps/',
+              listWorkspaceSourceFiles,
             )
 
             const violations = yield* when(
-              'every import specifier is verified against vendor SDK and upward-dependency bans',
+              'every file import is checked against core vendor isolation, intra-layer dependency direction, and apps/web isolation',
               Effect.gen(function* () {
                 const found: Array<string> = []
-                for (const file of coreFiles) {
+                for (const file of allFiles) {
                   const source = yield* readRepoFile(file)
-                  for (const spec of extractImports(file, source)) {
-                    for (const banned of FORBIDDEN_CORE_IMPORT_PREFIXES) {
-                      if (spec === banned || Str.startsWith(banned)(spec)) {
-                        found.push(`vendor:${file}->${spec}`)
+                  const imports = extractImports(file, source)
+
+                  const isCoreLayer =
+                    Str.startsWith('packages/domain/')(file) ||
+                    Str.startsWith('packages/contracts/')(file) ||
+                    Str.startsWith('packages/observability/')(file) ||
+                    Str.startsWith('packages/core/')(file) ||
+                    Str.startsWith('packages/testing/')(file)
+
+                  if (isCoreLayer) {
+                    for (const spec of imports) {
+                      for (const banned of FORBIDDEN_CORE_IMPORT_PREFIXES) {
+                        if (matchesPrefix(spec, banned)) {
+                          found.push(`vendor:${file}->${spec}`)
+                        }
+                      }
+                      if (
+                        matchesPrefix(spec, '@patchplane/plugins') ||
+                        matchesPrefix(spec, '@patchplane/cli') ||
+                        matchesPrefix(spec, '@patchplane/infra') ||
+                        matchesPrefix(spec, '@patchplane/worker') ||
+                        matchesPrefix(spec, '@patchplane/web') ||
+                        Str.includes('/plugins/')(spec) ||
+                        Str.includes('/apps/')(spec)
+                      ) {
+                        found.push(`upward:${file}->${spec}`)
                       }
                     }
-                    if (
-                      Str.startsWith('@patchplane/plugins')(spec) ||
-                      Str.startsWith('@patchplane/infra')(spec) ||
-                      Str.startsWith('@patchplane/worker')(spec) ||
-                      Str.startsWith('@patchplane/web')(spec)
-                    ) {
-                      found.push(`upward:${file}->${spec}`)
+                  }
+
+                  if (Str.startsWith('packages/domain/')(file)) {
+                    for (const spec of imports) {
+                      if (
+                        matchesPrefix(spec, '@patchplane/contracts') ||
+                        matchesPrefix(spec, '@patchplane/observability') ||
+                        matchesPrefix(spec, '@patchplane/core') ||
+                        matchesPrefix(spec, '@patchplane/testing')
+                      ) {
+                        found.push(`domain_upward:${file}->${spec}`)
+                      }
+                    }
+                  }
+
+                  if (
+                    Str.startsWith('packages/contracts/')(file) ||
+                    Str.startsWith('packages/observability/')(file)
+                  ) {
+                    for (const spec of imports) {
+                      if (matchesPrefix(spec, '@patchplane/core')) {
+                        found.push(`layer_upward:${file}->${spec}`)
+                      }
+                    }
+                  }
+
+                  if (Str.startsWith('apps/web/')(file)) {
+                    for (const spec of imports) {
+                      for (const banned of FORBIDDEN_WEB_IMPORT_PREFIXES) {
+                        if (matchesPrefix(spec, banned)) {
+                          found.push(`web_isolation:${file}->${spec}`)
+                        }
+                      }
                     }
                   }
                 }
@@ -180,9 +334,9 @@ describe('Phase 0 Mechanical Architecture & Security Scenarios', () => {
             )
 
             yield* then(
-              'core packages exist and contain zero vendor or upward dependencies',
+              'zero vendor, intra-layer, or apps/web isolation violations exist',
               Effect.sync(() => {
-                expect(coreFiles.length).toBeGreaterThan(0)
+                expect(allFiles.length).toBeGreaterThan(0)
                 expect(violations).toEqual([])
               }),
             )
@@ -191,7 +345,7 @@ describe('Phase 0 Mechanical Architecture & Security Scenarios', () => {
     )
 
     it.effect(
-      'Given all production effect/ui files under apps/web/src, When checked for untrusted style and attrs sinks (S-09), Then zero raw .style(), .attrs(), or style attribute calls exist',
+      'Given all production effect/ui files under apps/web/src, When their AST is scanned for untrusted style, attrs, and event-handler sinks (S-09), Then zero unsafe sinks exist',
       () =>
         runEffectScenario(({ given, when, then }) =>
           Effect.gen(function* () {
@@ -210,19 +364,16 @@ describe('Phase 0 Mechanical Architecture & Security Scenarios', () => {
             )
 
             const sinkViolations = yield* when(
-              'production web views are scanned for unsafe .style(), .attrs(), and style attribute sinks',
+              'production web views are parsed with oxc-parser and checked for unsafe .style(), .attrs(), and .attr(style/srcdoc/on*) calls',
               Effect.gen(function* () {
                 const found: Array<string> = []
                 for (const file of webFiles) {
                   const source = yield* readRepoFile(file)
-                  if (/\.style\s*\(/.test(source)) {
-                    found.push(`${file}:.style()`)
-                  }
-                  if (/\.attrs\s*\(/.test(source)) {
-                    found.push(`${file}:.attrs()`)
-                  }
-                  if (/\.attr\s*\(\s*['"]style['"]/.test(source)) {
-                    found.push(`${file}:.attr('style')`)
+                  for (const violation of scanWebAstForUnsafeSinks(
+                    file,
+                    source,
+                  )) {
+                    found.push(violation)
                   }
                 }
                 return found
@@ -295,7 +446,7 @@ describe('Phase 0 Mechanical Architecture & Security Scenarios', () => {
     )
 
     it.effect(
-      'Given the Phase-1 PostgreSQL migration and RLS transaction helper, When checked for tenant isolation and active-attempt locking invariants, Then every tenant table has ENABLE+FORCE RLS with transaction-scoped set_config and partial unique active-attempt locking',
+      'Given the Phase-1 PostgreSQL migration and RLS transaction helper, When checked for tenant isolation and active-attempt locking invariants, Then EVERY created table is registered in TENANT_SCOPED_TABLES and has ENABLE+FORCE RLS with NULLIF-guarded per-table policies and transaction-scoped set_config',
       () =>
         runEffectScenario(({ given, when, then }) =>
           Effect.gen(function* () {
@@ -313,9 +464,23 @@ describe('Phase 0 Mechanical Architecture & Security Scenarios', () => {
             )
 
             const missingControls = yield* when(
-              'every tenant-scoped table is checked for ENABLE+FORCE RLS and policies, and the RLS helper is checked for transaction-scoped set_config',
+              'every CREATE TABLE in the migration is verified in TENANT_SCOPED_TABLES with per-table ENABLE+FORCE RLS and NULLIF policies, and the RLS helper is checked for transaction-scoped set_config',
               Effect.sync(() => {
                 const missing: Array<string> = []
+                const tablePattern =
+                  /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:[a-z_][a-z0-9_]*\.)?([a-z_][a-z0-9_]*)\s*\(/gi
+                let match = tablePattern.exec(files.migrationSql)
+                while (match !== null) {
+                  const tableName = match[1]
+                  if (
+                    tableName !== undefined &&
+                    !Arr.contains(TENANT_SCOPED_TABLES, tableName)
+                  ) {
+                    missing.push(`unregistered_table:${tableName}`)
+                  }
+                  match = tablePattern.exec(files.migrationSql)
+                }
+
                 for (const table of TENANT_SCOPED_TABLES) {
                   if (
                     !Str.includes(
@@ -331,12 +496,10 @@ describe('Phase 0 Mechanical Architecture & Security Scenarios', () => {
                   ) {
                     missing.push(`force_rls:${table}`)
                   }
-                  if (
-                    !Str.includes(`ON ${table}`)(files.migrationSql) ||
-                    !Str.includes(
-                      "current_setting('app.current_org_id', true)",
-                    )(files.migrationSql)
-                  ) {
+                  const policyPattern = new RegExp(
+                    `CREATE POLICY\\s+tenant_isolation_${table}\\s+ON\\s+${table}\\s+USING\\s*\\(organization_id\\s*=\\s*NULLIF\\(current_setting\\('app\\.current_org_id',\\s*true\\),\\s*''\\)\\)\\s+WITH CHECK\\s*\\(organization_id\\s*=\\s*NULLIF\\(current_setting\\('app\\.current_org_id',\\s*true\\),\\s*''\\)\\);`,
+                  )
+                  if (!policyPattern.test(files.migrationSql)) {
                     missing.push(`policy:${table}`)
                   }
                 }
@@ -362,7 +525,7 @@ describe('Phase 0 Mechanical Architecture & Security Scenarios', () => {
             )
 
             yield* then(
-              'zero RLS or fencing controls are missing',
+              'zero unregistered tables, RLS, or fencing controls are missing',
               Effect.sync(() => {
                 expect(TENANT_SCOPED_TABLES.length).toBeGreaterThan(0)
                 expect(missingControls).toEqual([])

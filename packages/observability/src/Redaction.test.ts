@@ -21,9 +21,12 @@ const HexSignature = Schema.String.check(Schema.isPattern(/^[a-f0-9]{12,32}$/))
 const SafeLabel = Schema.String.check(Schema.isPattern(/^[a-z0-9_-]{3,20}$/))
 const LeakKind = Schema.Literals([
   'bearer_header',
+  'basic_auth_header',
+  'cookie_header',
   'github_token',
   'presigned_url_signature',
   'mcp_session_id_key',
+  'mcp_session_id_plain',
 ])
 
 describe('Normative Redaction Firewall & Secret-Pattern Scanner Properties (ADR 0012 / ADR 0013 / S-20)', () => {
@@ -106,14 +109,27 @@ describe('Normative Redaction Firewall & Secret-Pattern Scanner Properties (ADR 
             'bearer_header',
             () => `{"header":"Bearer ${secretBody}"}`,
           ),
+          Match.when(
+            'basic_auth_header',
+            () => `{"header":"Basic ${secretBody}/=="}`,
+          ),
+          Match.when(
+            'cookie_header',
+            () => `{"raw":"Cookie: wos_session=${secretBody}"}`,
+          ),
           Match.when('github_token', () => `{"token":"ghp_${secretBody}"}`),
           Match.when(
             'presigned_url_signature',
-            () => `{"url":"https://s3.test/a?X-Amz-Signature=${secretBody}"}`,
+            () =>
+              `{"url":"https://s3.test/a?X-Amz-Security-Token=${secretBody}"}`,
           ),
           Match.when(
             'mcp_session_id_key',
             () => `{"mcp.session.id":"raw-session-${secretBody}"}`,
+          ),
+          Match.when(
+            'mcp_session_id_plain',
+            () => `mcp-session-id: raw-session-${secretBody}`,
           ),
           Match.exhaustive,
         )

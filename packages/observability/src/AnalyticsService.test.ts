@@ -197,7 +197,7 @@ describe('Bounded AnalyticsService Properties & Scenarios (ADR 0013)', () => {
           optOut,
         ).pipe(
           Match.when('ci', () => ({
-            enabled: Option.none(),
+            enabled: Option.some(true),
             environment: { CI: 'true' },
           })),
           Match.when('do_not_track', () => ({

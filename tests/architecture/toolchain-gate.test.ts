@@ -101,8 +101,18 @@ describe('Phase 0 Effect LSP + tsrs + Oxlint Toolchain Gate Scenarios', () => {
                 expect(result.status).not.toBe(0)
                 expect(result.output).toContain('no-floating-promises')
                 expect(result.output).toContain('effecttsgo(floating-effect)')
+                expect(result.output).toContain('patchplane(no-raw-effect-run)')
                 expect(result.output).toContain(
                   'patchplane(no-unregistered-promise-boundary)',
+                )
+                expect(result.output).toContain(
+                  'patchplane(no-detached-effect-fork)',
+                )
+                expect(result.output).toContain(
+                  'patchplane(no-throw-in-effect-sync)',
+                )
+                expect(result.output).toContain(
+                  'patchplane(no-until-executed-verification-queue)',
                 )
                 expect(result.output).toContain('patchplane-effect(no-ternary)')
                 expect(result.output).toContain(

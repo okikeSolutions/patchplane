@@ -12,7 +12,7 @@ Third-party implementation internals may use Promises. That does not authorize P
 
 ## Exceptions
 
-Outside an explicitly registered exception, do not author async/await workflows, Promise constructors/combinators/chains, or detached asynchronous work. Promise conversion at an external framework or SDK contract is limited to the smallest justified boundary. `Effect.tryPromise` and `Effect.runPromise` are boundary tools, not general escape hatches.
+Outside an explicitly registered exception, do not author async/await workflows, Promise constructors/combinators/chains, or detached asynchronous work. Promise conversion at an external framework or SDK contract is limited to the smallest justified boundary. Raw `Effect.runPromise`, `Effect.runPromiseExit`, `Effect.runSync`, `Effect.runSyncExit`, `Effect.runFork`, and `Effect.runCallback` are banned across the repository (`patchplane/no-raw-effect-run`); host entry points must execute Effects through a scoped `ManagedRuntime` (`ManagedRuntime.make(...)`), `BunRuntime.runMain(...)`, or `@effect/vitest`. `Effect.tryPromise` is a narrow boundary tool, not a general escape hatch.
 
 Each exception must record:
 

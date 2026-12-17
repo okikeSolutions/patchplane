@@ -1,12 +1,14 @@
 import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Match from 'effect/Match'
 import * as Option from 'effect/Option'
 import * as Ref from 'effect/Ref'
 import type {
   ActiveAttemptSummary,
   AttemptStatus,
   AuthorizationReceipt,
+  InboxEvent,
   McpDelegatedGrantRecord,
   PendingDecisionSummary,
   RepositoryPermissionLevel,
@@ -29,13 +31,22 @@ import type {
 } from '@patchplane/domain/ids'
 import {
   AuthorityStore,
+  type ClaimActiveAttemptResult,
   type RepoPermissionCheckResult,
   type StoredWebAuthnCredential,
 } from '../ports/AuthorityStore.ts'
 
+interface StoredRepoPermissionEntry {
+  readonly organizationId: OrganizationId
+  readonly repositoryNodeId: RepositoryNodeId
+  readonly userId: UserId
+  readonly permission: RepositoryPermissionLevel
+  readonly verifiedAtMs: number
+}
+
 interface InMemoryStoreState {
   readonly commands: ReadonlyMap<string, StoredCommandRecord>
-  readonly repoPermissions: ReadonlyMap<string, RepoPermissionCheckResult>
+  readonly repoPermissions: ReadonlyMap<string, StoredRepoPermissionEntry>
   readonly challenges: ReadonlyMap<string, WebAuthnChallengeRecord>
   readonly proofs: ReadonlyMap<string, WebAuthnAssertionProof>
   readonly credentials: ReadonlyMap<string, StoredWebAuthnCredential>
@@ -48,6 +59,9 @@ interface InMemoryStoreState {
   >
   readonly attempts: ReadonlyMap<string, ActiveAttemptSummary>
   readonly attemptGenerations: ReadonlyMap<string, number>
+  readonly inboxVersions: ReadonlyMap<string, number>
+  readonly inboxEvents: ReadonlyMap<string, ReadonlyArray<InboxEvent>>
+  readonly revokedSubscribers: ReadonlySet<string>
 }
 
 const tenantKey = (orgId: OrganizationId, id: string): string =>
@@ -72,8 +86,9 @@ const isAttemptActive = (status: AttemptStatus): boolean =>
  * Real in-memory fake of `AuthorityStore` for deterministic property-based and
  * Given-When-Then behavior scenario tests (enforcing tenant partitioning,
  * optimistic version fencing, single-use WebAuthn challenge consumption,
- * monotonic signCount updates, MCP grant usage accounting, and partial-unique
- * active attempt locks with generation counters).
+ * monotonic signCount updates, atomic permission freshness, MCP grant usage +
+ * TTL/idle accounting, partial-unique active attempt locks with generation
+ * counters, and durable inbox projection/revocation).
  */
 export const makeInMemoryAuthorityStore = Effect.gen(function* () {
   const stateRef = yield* Ref.make<InMemoryStoreState>({
@@ -88,6 +103,9 @@ export const makeInMemoryAuthorityStore = Effect.gen(function* () {
     pendingDecisions: new Map(),
     attempts: new Map(),
     attemptGenerations: new Map(),
+    inboxVersions: new Map(),
+    inboxEvents: new Map(),
+    revokedSubscribers: new Set(),
   })
 
   const service = AuthorityStore.of({
@@ -102,14 +120,34 @@ export const makeInMemoryAuthorityStore = Effect.gen(function* () {
 
     checkLiveRepoPermission: ({ organizationId, repositoryNodeId, userId }) =>
       Ref.get(stateRef).pipe(
-        Effect.map((state) => {
+        Effect.map((state): RepoPermissionCheckResult => {
           const entry = state.repoPermissions.get(
             permKey(organizationId, repositoryNodeId, userId),
           )
           if (entry === undefined) {
             return { permission: 'none' as const, verifiedAtMs: 0 }
           }
-          return entry
+          return {
+            permission: entry.permission,
+            verifiedAtMs: entry.verifiedAtMs,
+          }
+        }),
+      ),
+
+    hasFreshOrgPermission: ({ organizationId, userId, nowMs, maxAgeMs }) =>
+      Ref.get(stateRef).pipe(
+        Effect.map((state) => {
+          for (const entry of state.repoPermissions.values()) {
+            if (
+              entry.organizationId === organizationId &&
+              entry.userId === userId &&
+              entry.permission !== 'none' &&
+              nowMs - entry.verifiedAtMs <= maxAgeMs
+            ) {
+              return true
+            }
+          }
+          return false
         }),
       ),
 
@@ -162,7 +200,7 @@ export const makeInMemoryAuthorityStore = Effect.gen(function* () {
               readonly decisionVersion: number
               readonly status: 'pending_webauthn'
             },
-            StaleVersionConflictError
+            AuthorizationDeniedError | StaleVersionConflictError
           >,
           InMemoryStoreState,
         ] => {
@@ -179,6 +217,28 @@ export const makeInMemoryAuthorityStore = Effect.gen(function* () {
               state,
             ]
           }
+          const cmdKey = tenantKey(organizationId, command.commandId)
+          const storedCmd = state.commands.get(cmdKey) ?? command
+          if (
+            storedCmd.status !== 'queued' &&
+            storedCmd.status !== 'pending_webauthn'
+          ) {
+            return [
+              Effect.fail(
+                AuthorizationDeniedError.make({
+                  reason: 'command_not_pending',
+                  surface: command.actor.surface,
+                }),
+              ),
+              state,
+            ]
+          }
+          const nextCommands = new Map(state.commands)
+          nextCommands.set(cmdKey, {
+            ...storedCmd,
+            status: 'pending_webauthn',
+          })
+
           const existing = state.pendingDecisions.get(crKey) ?? []
           const alreadyPending = Arr.some(
             existing,
@@ -190,7 +250,10 @@ export const makeInMemoryAuthorityStore = Effect.gen(function* () {
                 decisionVersion: currentVersion,
                 status: 'pending_webauthn' as const,
               }),
-              state,
+              {
+                ...state,
+                commands: nextCommands,
+              },
             ]
           }
           const nextPending = new Map(state.pendingDecisions)
@@ -212,6 +275,7 @@ export const makeInMemoryAuthorityStore = Effect.gen(function* () {
             }),
             {
               ...state,
+              commands: nextCommands,
               pendingDecisions: nextPending,
             },
           ]
@@ -234,6 +298,21 @@ export const makeInMemoryAuthorityStore = Effect.gen(function* () {
           >,
           InMemoryStoreState,
         ] => {
+          if (
+            input.committedAtMs - input.verifiedPermissionAtMs >
+            input.livePermissionMaxAgeMs
+          ) {
+            return [
+              Effect.fail(
+                AuthorizationDeniedError.make({
+                  reason: 'stale_github_permission',
+                  surface: input.receiptSurface,
+                }),
+              ),
+              state,
+            ]
+          }
+
           const crKey = tenantKey(
             input.organizationId,
             input.command.changeRequestKey,
@@ -251,6 +330,30 @@ export const makeInMemoryAuthorityStore = Effect.gen(function* () {
             ]
           }
 
+          const cmdKey = tenantKey(
+            input.organizationId,
+            input.command.commandId,
+          )
+          const latestCmd = state.commands.get(cmdKey)
+          const expectedStatus = Match.value(
+            input.requirePendingWebAuthn === true,
+          ).pipe(
+            Match.when(true, () => 'pending_webauthn' as const),
+            Match.when(false, () => 'queued' as const),
+            Match.exhaustive,
+          )
+          if (latestCmd === undefined || latestCmd.status !== expectedStatus) {
+            return [
+              Effect.fail(
+                AuthorizationDeniedError.make({
+                  reason: 'command_not_pending',
+                  surface: input.receiptSurface,
+                }),
+              ),
+              state,
+            ]
+          }
+
           let nextChallenges = state.challenges
           if (input.webauthnChallengeId !== undefined) {
             const cKey = tenantKey(
@@ -260,7 +363,11 @@ export const makeInMemoryAuthorityStore = Effect.gen(function* () {
             const challenge = state.challenges.get(cKey)
             if (
               challenge === undefined ||
-              challenge.consumedAtMs !== undefined
+              challenge.consumedAtMs !== undefined ||
+              input.committedAtMs > challenge.expiresAtMs ||
+              challenge.commandId !== input.command.commandId ||
+              challenge.changeRequestKey !== input.command.changeRequestKey ||
+              challenge.actorUserId !== input.confirmingActorUserId
             ) {
               return [
                 Effect.fail(
@@ -287,18 +394,43 @@ export const makeInMemoryAuthorityStore = Effect.gen(function* () {
           ) {
             const k = credKey(
               input.organizationId,
-              input.command.actor.userId,
+              input.confirmingActorUserId,
               input.webauthnCredentialId,
             )
             const existingCred = state.credentials.get(k)
-            if (existingCred !== undefined) {
-              const updatedCredentials = new Map(state.credentials)
-              updatedCredentials.set(k, {
-                ...existingCred,
-                signCount: input.nextSignCount,
-              })
-              nextCredentials = updatedCredentials
+            if (existingCred === undefined) {
+              return [
+                Effect.fail(
+                  AuthorizationDeniedError.make({
+                    reason: 'webauthn_required',
+                    surface: 'web_inbox',
+                  }),
+                ),
+                state,
+              ]
             }
+            const signCountInvalid =
+              (input.expectedSignCount !== undefined &&
+                existingCred.signCount !== input.expectedSignCount) ||
+              ((existingCred.signCount > 0 || input.nextSignCount > 0) &&
+                input.nextSignCount <= existingCred.signCount)
+            if (signCountInvalid) {
+              return [
+                Effect.fail(
+                  AuthorizationDeniedError.make({
+                    reason: 'webauthn_sign_count_rollback',
+                    surface: 'web_inbox',
+                  }),
+                ),
+                state,
+              ]
+            }
+            const updatedCredentials = new Map(state.credentials)
+            updatedCredentials.set(k, {
+              ...existingCred,
+              signCount: input.nextSignCount,
+            })
+            nextCredentials = updatedCredentials
           }
 
           let nextGrants = state.mcpGrants
@@ -311,6 +443,8 @@ export const makeInMemoryAuthorityStore = Effect.gen(function* () {
             if (
               grant === undefined ||
               grant.revokedAtMs !== undefined ||
+              input.committedAtMs > grant.expiresAtMs ||
+              input.committedAtMs > grant.idleExpiresAtMs ||
               grant.usedCalls >= grant.maxCalls
             ) {
               return [
@@ -327,6 +461,10 @@ export const makeInMemoryAuthorityStore = Effect.gen(function* () {
             updatedGrants.set(gKey, {
               ...grant,
               usedCalls: grant.usedCalls + 1,
+              idleExpiresAtMs: Math.min(
+                grant.expiresAtMs,
+                input.committedAtMs + grant.idleTimeoutMs,
+              ),
             })
             nextGrants = updatedGrants
           }
@@ -334,6 +472,12 @@ export const makeInMemoryAuthorityStore = Effect.gen(function* () {
           const nextVersion = currentVersion + 1
           const nextVersions = new Map(state.decisionVersions)
           nextVersions.set(crKey, nextVersion)
+
+          const nextCommands = new Map(state.commands)
+          nextCommands.set(cmdKey, {
+            ...(latestCmd ?? input.command),
+            status: 'approved',
+          })
 
           const nextPending = new Map(state.pendingDecisions)
           const remaining = Arr.filter(
@@ -348,8 +492,8 @@ export const makeInMemoryAuthorityStore = Effect.gen(function* () {
             changeRequestKey: input.command.changeRequestKey,
             commandId: input.command.commandId,
             actionKind: input.command.actionKind,
-            actorUserId: input.command.actor.userId,
-            surface: input.command.actor.surface,
+            actorUserId: input.confirmingActorUserId,
+            surface: input.receiptSurface,
             decisionVersion: nextVersion,
             verifiedPermission: input.verifiedPermission,
             verifiedPermissionAtMs: input.verifiedPermissionAtMs,
@@ -365,6 +509,7 @@ export const makeInMemoryAuthorityStore = Effect.gen(function* () {
             }),
             {
               ...state,
+              commands: nextCommands,
               challenges: nextChallenges,
               credentials: nextCredentials,
               mcpGrants: nextGrants,
@@ -382,9 +527,26 @@ export const makeInMemoryAuthorityStore = Effect.gen(function* () {
         (
           state,
         ): readonly [
-          Effect.Effect<ActiveAttemptSummary, ActiveAttemptConflictError>,
+          Effect.Effect<
+            ClaimActiveAttemptResult,
+            ActiveAttemptConflictError | AuthorizationDeniedError
+          >,
           InMemoryStoreState,
         ] => {
+          const cmdKey = tenantKey(input.organizationId, input.commandId)
+          const storedCmd = state.commands.get(cmdKey)
+          if (storedCmd === undefined || storedCmd.status !== 'queued') {
+            return [
+              Effect.fail(
+                AuthorizationDeniedError.make({
+                  reason: 'command_not_pending',
+                  surface: input.commandSurface,
+                }),
+              ),
+              state,
+            ]
+          }
+
           const crKey = tenantKey(input.organizationId, input.changeRequestKey)
           const current = state.attempts.get(crKey)
           if (current !== undefined && isAttemptActive(current.status)) {
@@ -411,10 +573,17 @@ export const makeInMemoryAuthorityStore = Effect.gen(function* () {
           nextAttempts.set(crKey, claimed)
           const nextGens = new Map(state.attemptGenerations)
           nextGens.set(crKey, nextGen)
+          const nextCommands = new Map(state.commands)
+          nextCommands.set(cmdKey, {
+            ...storedCmd,
+            status: 'approved',
+          })
+          const decisionVersion = state.decisionVersions.get(crKey) ?? 0
           return [
-            Effect.succeed(claimed),
+            Effect.succeed({ attempt: claimed, decisionVersion }),
             {
               ...state,
+              commands: nextCommands,
               attempts: nextAttempts,
               attemptGenerations: nextGens,
             },
@@ -426,19 +595,87 @@ export const makeInMemoryAuthorityStore = Effect.gen(function* () {
       Ref.get(stateRef).pipe(
         Effect.map((state) => {
           const crKey = tenantKey(organizationId, changeRequestKey)
-          const activeAttempt = state.attempts.get(crKey)
+          const latestAttempt = state.attempts.get(crKey)
           const base = {
             changeRequestKey,
             organizationId,
             decisionVersion: state.decisionVersions.get(crKey) ?? 0,
             pendingDecisions: state.pendingDecisions.get(crKey) ?? [],
           }
-          if (activeAttempt === undefined) {
+          if (
+            latestAttempt === undefined ||
+            !isAttemptActive(latestAttempt.status)
+          ) {
             return base
           }
-          return { ...base, activeAttempt }
+          return { ...base, activeAttempt: latestAttempt }
         }),
       ),
+
+    publishInboxEvent: (input) =>
+      Ref.modify(stateRef, (state) => {
+        const orgKey = String(input.organizationId)
+        const nextVersion = (state.inboxVersions.get(orgKey) ?? 0) + 1
+        const baseEvent = {
+          inboxVersion: nextVersion,
+          organizationId: input.organizationId,
+          repositoryNodeId: input.repositoryNodeId,
+          changeRequestKey: input.changeRequestKey,
+          decisionVersion: input.decisionVersion,
+          eventType: input.eventType,
+          emittedAtMs: input.emittedAtMs,
+        }
+        const event: InboxEvent = Match.value(input.attemptGeneration).pipe(
+          Match.when(Match.undefined, () => baseEvent),
+          Match.orElse((attemptGeneration) => ({
+            ...baseEvent,
+            attemptGeneration,
+          })),
+        )
+        const existing = state.inboxEvents.get(orgKey) ?? []
+        const nextVersions = new Map(state.inboxVersions)
+        nextVersions.set(orgKey, nextVersion)
+        const nextEvents = new Map(state.inboxEvents)
+        nextEvents.set(orgKey, [...existing, event])
+        return [
+          { inboxVersion: nextVersion },
+          {
+            ...state,
+            inboxVersions: nextVersions,
+            inboxEvents: nextEvents,
+          },
+        ] as const
+      }),
+
+    getInboxEvents: ({ organizationId, sinceVersion, limit }) =>
+      Ref.get(stateRef).pipe(
+        Effect.map((state) => {
+          const orgKey = String(organizationId)
+          const inboxVersion = state.inboxVersions.get(orgKey) ?? 0
+          const filtered = Arr.filter(
+            state.inboxEvents.get(orgKey) ?? [],
+            (evt) => evt.inboxVersion > sinceVersion,
+          )
+          return {
+            inboxVersion,
+            events: Arr.take(filtered, limit),
+          }
+        }),
+      ),
+
+    isSubscriberRevoked: ({ organizationId, actorUserId }) =>
+      Ref.get(stateRef).pipe(
+        Effect.map((state) =>
+          state.revokedSubscribers.has(tenantKey(organizationId, actorUserId)),
+        ),
+      ),
+
+    revokeSubscriber: ({ organizationId, actorUserId }) =>
+      Ref.update(stateRef, (state) => {
+        const next = new Set(state.revokedSubscribers)
+        next.add(tenantKey(organizationId, actorUserId))
+        return { ...state, revokedSubscribers: next }
+      }),
   })
 
   return {
@@ -460,7 +697,13 @@ export const makeInMemoryAuthorityStore = Effect.gen(function* () {
         const next = new Map(state.repoPermissions)
         next.set(
           permKey(input.organizationId, input.repositoryNodeId, input.userId),
-          { permission: input.permission, verifiedAtMs: input.verifiedAtMs },
+          {
+            organizationId: input.organizationId,
+            repositoryNodeId: input.repositoryNodeId,
+            userId: input.userId,
+            permission: input.permission,
+            verifiedAtMs: input.verifiedAtMs,
+          },
         )
         return { ...state, repoPermissions: next }
       }),

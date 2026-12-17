@@ -4,9 +4,11 @@ export const PHASE1_MIGRATION_PATH =
 /**
  * Exhaustive list of tenant-scoped PostgreSQL tables in Phase 1.
  * Mechanically verified by `tests/architecture/architecture-boundaries.test.ts`
- * to require both `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY`.
+ * to require `ENABLE ROW LEVEL SECURITY`, `FORCE ROW LEVEL SECURITY`, and a
+ * per-table `CREATE POLICY ... NULLIF(current_setting('app.current_org_id', true), '')`.
  */
 export const TENANT_SCOPED_TABLES: ReadonlyArray<string> = [
+  'organizations',
   'change_requests',
   'repository_permissions_cache',
   'change_request_commands',
@@ -17,4 +19,7 @@ export const TENANT_SCOPED_TABLES: ReadonlyArray<string> = [
   'mcp_delegated_grants',
   'delivery_receipts',
   'persisted_queue_ledger',
+  'organization_inbox_cursors',
+  'inbox_events',
+  'inbox_subscriber_revocations',
 ]
