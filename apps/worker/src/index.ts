@@ -7,7 +7,10 @@ import { OrganizationInboxEntityLive } from '@patchplane/core/entities/Organizat
 import { AuthorityServiceLive } from '@patchplane/core/services/AuthorityService'
 import { AnalyticsService } from '@patchplane/observability/AnalyticsService'
 import { withObservedSpan } from '@patchplane/observability/Observability'
+import { GitHubForgePluginLive } from '@patchplane/plugins/github/github-forge-plugin'
 import { AuthorityStorePgLive } from '@patchplane/plugins/postgres/authority-store-pg'
+import { SimpleWebAuthnVerifierLive } from '@patchplane/plugins/webauthn/simplewebauthn-verifier'
+import { WorkosAuthPluginLive } from '@patchplane/plugins/workos/workos-auth-plugin'
 
 export const WORKER_VERSION = '2.0.0-phase1'
 
@@ -24,6 +27,20 @@ export const ControlPlaneEntitiesLayer = Layer.mergeAll(
   ChangeRequestEntityLive,
   OrganizationInboxEntityLive,
 ).pipe(Layer.provide(AuthorityServiceLive), Layer.provide(AuthorityStorePgLive))
+
+/**
+ * Complete Phase-1 edge-composed control-plane host layer binding the Effect
+ * Cluster entities together with the concrete WorkOS AuthKit, GitHub App
+ * webhook/permissions, and SimpleWebAuthn FIDO2 verification plugins.
+ *
+ * @stability unstable
+ */
+export const ControlPlaneHostLayer = Layer.mergeAll(
+  ControlPlaneEntitiesLayer,
+  WorkosAuthPluginLive,
+  GitHubForgePluginLive,
+  SimpleWebAuthnVerifierLive,
+)
 
 /**
  * Canonical host execution boundary for the control-plane Worker: builds a

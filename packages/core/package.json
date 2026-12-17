@@ -4,7 +4,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./ports/AuthIdentityPort": "./src/ports/AuthIdentityPort.ts",
     "./ports/AuthorityStore": "./src/ports/AuthorityStore.ts",
+    "./ports/ForgeAuthorityPort": "./src/ports/ForgeAuthorityPort.ts",
+    "./ports/WebAuthnVerifierPort": "./src/ports/WebAuthnVerifierPort.ts",
     "./services/AuthorityService": "./src/services/AuthorityService.ts",
     "./entities/ChangeRequestEntityLive": "./src/entities/ChangeRequestEntityLive.ts",
     "./entities/OrganizationInboxEntityLive": "./src/entities/OrganizationInboxEntityLive.ts",

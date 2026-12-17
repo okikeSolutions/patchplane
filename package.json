@@ -18,6 +18,7 @@
     "test": "vitest run",
     "test:behavioral": "vitest run --project behavioral",
     "test:architecture": "vitest run --project architecture",
+    "test:integration": "vitest run --project integration",
     "infra:plan": "bun --cwd apps/infra alchemy plan --stage dev",
     "audit": "bun audit",
     "verify:fast": "bun run check:toolchain && bun run typecheck && bun run lint && bun run knip && bun run fmt:check && bun run test",

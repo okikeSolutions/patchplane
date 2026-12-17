@@ -6,12 +6,21 @@
   "exports": {
     "./postgres/schema-manifest": "./src/postgres/schema-manifest.ts",
     "./postgres/rls": "./src/postgres/rls.ts",
-    "./postgres/authority-store-pg": "./src/postgres/authority-store-pg.ts"
+    "./postgres/pg-client": "./src/postgres/pg-client.ts",
+    "./postgres/authority-store-pg": "./src/postgres/authority-store-pg.ts",
+    "./workos/workos-auth-plugin": "./src/workos/workos-auth-plugin.ts",
+    "./github/github-forge-plugin": "./src/github/github-forge-plugin.ts",
+    "./webauthn/simplewebauthn-verifier": "./src/webauthn/simplewebauthn-verifier.ts"
   },
   "dependencies": {
+    "@distilled.cloud/core": "1.0.0-rc.24",
+    "@distilled.cloud/github": "1.0.0-rc.24",
+    "@distilled.cloud/workos": "1.0.0-rc.24",
+    "@effect/sql-pg": "4.2.1",
     "@patchplane/core": "workspace:*",
     "@patchplane/domain": "workspace:*",
     "@patchplane/observability": "workspace:*",
+    "@simplewebauthn/server": "^14.2.1",
     "effect": "4.2.1"
   }
 }

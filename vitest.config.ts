@@ -17,6 +17,13 @@ export default defineConfig({
           include: ['tests/architecture/**/*.test.ts'],
         },
       },
+      {
+        test: {
+          name: 'integration',
+          environment: 'node',
+          include: ['tests/integration/**/*.test.ts'],
+        },
+      },
     ],
   },
 })

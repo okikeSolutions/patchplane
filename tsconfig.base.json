@@ -47,6 +47,8 @@
           "effect/Stdio",
           "effect/Terminal",
           "effect/workflow",
+          "@distilled.cloud/github",
+          "@distilled.cloud/workos",
           "@effect/platform-browser",
           "@effect/platform-bun",
           "@effect/platform-node-shared",
@@ -57,6 +59,7 @@
           "@patchplane/core",
           "@patchplane/observability",
           "@patchplane/plugins",
+          "@patchplane/worker",
           "patchplane-monorepo/tests/architecture/architecture-files"
         ],
         "allowedExperimentalApis": [

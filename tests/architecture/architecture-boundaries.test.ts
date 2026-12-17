@@ -438,7 +438,15 @@ describe('Phase 0 Mechanical Architecture & Security Scenarios', () => {
                   "sandbox; default-src 'none'",
                 )
                 expect(decodedRegistry.version).toBe(2)
-                expect(decodedRegistry.exceptions).toEqual([])
+                expect(decodedRegistry.exceptions).toEqual([
+                  {
+                    id: 'simplewebauthn-server-promises',
+                    file: 'packages/plugins/src/webauthn/simplewebauthn-verifier.ts',
+                    symbol: 'SimpleWebAuthnVerifierLive',
+                    kind: 'try-promise',
+                    expectedCount: 4,
+                  },
+                ])
               }),
             )
           }),
