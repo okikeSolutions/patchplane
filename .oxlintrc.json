@@ -13,24 +13,44 @@
   },
   "categories": {
     "correctness": "error",
-    "suspicious": "warn"
+    "suspicious": "error"
   },
   "plugins": ["typescript", "unicorn", "import", "oxc", "effecttsgo"],
-  "jsPlugins": ["./scripts/oxlint/patchplane-plugin.mjs"],
+  "jsPlugins": [
+    "./scripts/oxlint/patchplane-plugin.mjs",
+    "./scripts/oxlint/effect-style-plugin.mjs"
+  ],
   "rules": {
     "typescript/no-floating-promises": "error",
     "eslint/no-underscore-dangle": ["error", { "allow": ["_tag"] }],
     "patchplane/no-unregistered-promise-boundary": "error",
     "patchplane/no-detached-effect-fork": "error",
-    "patchplane/no-untraced-effect-service-method": "error",
     "patchplane/no-throw-in-effect-sync": "error",
-    "patchplane/prefer-effect-pattern-matching": "error"
+    "patchplane/no-until-executed-verification-queue": "error",
+    "patchplane-effect/no-ternary": "error",
+    "patchplane-effect/prefer-match": "error"
   },
   "overrides": [
     {
-      "files": ["**/*.test.ts", "**/*.test.tsx"],
+      "files": ["**/*.{test,vitest,spec}.{ts,tsx}"],
+      "jsPlugins": ["./scripts/oxlint/test-standard-plugin.mjs"],
       "rules": {
-        "effecttsgo/strict-effect-provide": "off"
+        "effecttsgo/strict-effect-provide": "off",
+        "patchplane-tests/only-property-or-scenario": "error",
+        "patchplane-tests/no-ui-text-assertions": "error",
+        "patchplane-tests/no-bun-test": "error"
+      }
+    },
+    {
+      "files": ["scripts/oxlint/**/*.mjs"],
+      "rules": {
+        "effecttsgo/strict-boolean-expressions": "off",
+        "effecttsgo/global-json": "off",
+        "effecttsgo/node-builtin-import": "off",
+        "effecttsgo/prefer-effect-array": "off",
+        "effecttsgo/prefer-effect-record": "off",
+        "effecttsgo/prefer-effect-string": "off",
+        "patchplane-effect/prefer-match": "off"
       }
     }
   ],

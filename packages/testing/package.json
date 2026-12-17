@@ -1,0 +1,12 @@
+{
+  "name": "@patchplane/testing",
+  "version": "2.0.0-phase0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "effect": "4.2.1"
+  }
+}

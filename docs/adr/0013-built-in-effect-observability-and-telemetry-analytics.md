@@ -1,10 +1,10 @@
-# Bake Effect-native observability, metrics, and T3-style telemetry analytics into V2 from Phase 0
+# Bake Effect-native observability, metrics, and bounded telemetry analytics into V2 from Phase 0
 
 Status: accepted, 2026-12-17. Completes the greenfield V2 architecture contract alongside [ADR 0011](0011-vendor-agnostic-effect-cluster-workflows-effect-ui-and-alchemy-sandboxes.md), [ADR 0012](0012-verifier-core-independence-budget-ledger-report-projection-and-stage2-security.md), [V2 Effect boundaries](../v2-effect-boundaries.md), and [V2 security by design](../v2-security-design-reference-2026-11-22.md).
 
 ## Context
 
-When starting the clean V2 rewrite from zero legacy code, retrofitting tracing, metrics, and product telemetry later leaves blind spots across distributed cluster entities, workflows, sandboxes, and multi-interface handoffs. Following Effect Days 2026 operational practices ("metrics indicate *that* something is wrong; traces and structured logs indicate *how* it went wrong; design spans for humans and LLMs will follow") and T3 Code's Effect-native `AnalyticsService` architecture, observability and telemetry must be first-class Effect services in `packages/observability` built in Phase 0—while strictly enforcing Patchplane's deny-by-default redaction and provenance boundaries.
+When starting the clean V2 rewrite from zero legacy code, retrofitting tracing, metrics, and product telemetry later leaves blind spots across distributed cluster entities, workflows, sandboxes, and multi-interface handoffs. Following Effect Days 2026 operational practices ("metrics indicate *that* something is wrong; traces and structured logs indicate *how* it went wrong; design spans for humans and LLMs will follow"), observability and bounded product analytics must be first-class Effect services in `packages/observability` built in Phase 0—while strictly enforcing Patchplane's deny-by-default redaction and provenance boundaries.
 
 ## Decision
 
@@ -23,7 +23,7 @@ When starting the clean V2 rewrite from zero legacy code, retrofitting tracing, 
      - *Counters:* `patchplane.attempt.outcome` (`passed | failed | tampered | cancelled`), `patchplane.auth.denied`, `patchplane.mcp.grant_denied`, `patchplane.sandbox.leaks_reconciled`, `patchplane.queue.dead_lettered`.
      - *Histograms:* `patchplane.attempt.active_ms`, `patchplane.webauthn.stepup_ms`, `patchplane.handoff.time_to_report_ms`.
      - *Gauges:* `patchplane.budget.reserved_cents`, `patchplane.sandboxes.active`, `patchplane.inbox.sse_subscribers`.
-3. **T3-Style `AnalyticsService` (best-effort product & handoff telemetry).**
+3. **Bounded `AnalyticsService` (best-effort product & handoff telemetry).**
    - Define `AnalyticsService` as a `Context.Service` (`record(event, properties?, options?)`, `flush`, `recordOrgSurface`) with a zero-IO noop/in-memory fake `Layer` for tests.
    - Implement resilient, bounded Effect-native delivery:
      - Bounded `Ref` ring-buffer (`maxBufferedEvents: 1_000`, dropping oldest on overflow) and a `Semaphore.make(1)` flush lock so concurrent flushes never duplicate batches.

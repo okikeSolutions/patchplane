@@ -10,40 +10,35 @@
     "prepare": "effect-tsgo patch --no-typescript --tsrs --oxlint",
     "check:toolchain": "bun scripts/check-toolchain.ts",
     "typecheck": "effect-tsgo tsrs@7.1.0-rc.3 --noEmit -p tsconfig.json",
-    "lint": "effect-tsgo --tsrs-lint=7.1.0-rc.3 oxlint --type-aware --tsconfig tsconfig.json",
-    "lint:fix": "effect-tsgo --tsrs-lint=7.1.0-rc.3 oxlint --type-aware --tsconfig tsconfig.json --fix",
+    "lint": "effect-tsgo --tsrs-lint=7.1.0-rc.3 oxlint --type-aware --deny-warnings --tsconfig tsconfig.json",
+    "lint:fix": "effect-tsgo --tsrs-lint=7.1.0-rc.3 oxlint --type-aware --deny-warnings --tsconfig tsconfig.json --fix",
     "fmt": "oxfmt .",
     "fmt:check": "oxfmt --check .",
     "knip": "knip",
     "test": "vitest run",
-    "test:unit": "vitest run --project unit --project web-dom",
-    "test:integration": "vitest run --project integration",
-    "test:architecture": "vitest run tests/architecture",
-    "test:postgres": "vitest run tests/integration/postgres-single-store.test.ts",
+    "test:behavioral": "vitest run --project behavioral",
+    "test:architecture": "vitest run --project architecture",
     "infra:plan": "bun --cwd apps/infra alchemy plan --stage dev",
-    "infra:deploy": "bun --cwd apps/infra alchemy deploy --stage dev",
-    "infra:destroy": "bun --cwd apps/infra alchemy destroy --stage dev",
     "audit": "bun audit",
-    "verify:unit": "bun run check:toolchain && bun run typecheck && bun run lint && bun run knip && bun run fmt:check && bun run test:unit",
     "verify:fast": "bun run check:toolchain && bun run typecheck && bun run lint && bun run knip && bun run fmt:check && bun run test",
     "verify": "bun run verify:fast"
   },
   "dependencies": {
-    "effect": "4.1.5"
+    "effect": "4.2.1"
   },
   "devDependencies": {
-    "@effect/platform-bun": "4.1.5",
+    "@effect/platform-bun": "4.2.1",
     "@effect/tsgo": "0.78.0",
-    "@effect/vitest": "4.1.5",
+    "@effect/vitest": "4.2.1",
+    "@patchplane/testing": "workspace:*",
     "@types/bun": "1.4.4",
     "@types/node": "24.10.1",
-    "happy-dom": "21.0.4",
-    "knip": "6.48.0",
+    "knip": "6.56.2",
     "oxc-parser": "0.123.0",
-    "oxfmt": "0.79.0",
+    "oxfmt": "0.83.0",
     "oxlint": "1.97.0",
     "tsrs": "7.1.0-rc.3",
-    "vitest": "5.1.1"
+    "vitest": "5.1.2"
   },
   "engines": {
     "node": ">=22.19.0"
