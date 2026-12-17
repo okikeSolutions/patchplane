@@ -23,6 +23,7 @@
   "rules": {
     "typescript/no-floating-promises": "error",
     "eslint/no-underscore-dangle": ["error", { "allow": ["_tag"] }],
+    "patchplane/no-raw-effect-run": "error",
     "patchplane/no-unregistered-promise-boundary": "error",
     "patchplane/no-detached-effect-fork": "error",
     "patchplane/no-throw-in-effect-sync": "error",
@@ -35,7 +36,6 @@
       "files": ["**/*.{test,vitest,spec}.{ts,tsx}"],
       "jsPlugins": ["./scripts/oxlint/test-standard-plugin.mjs"],
       "rules": {
-        "effecttsgo/strict-effect-provide": "off",
         "patchplane-tests/only-property-or-scenario": "error",
         "patchplane-tests/no-ui-text-assertions": "error",
         "patchplane-tests/no-bun-test": "error"

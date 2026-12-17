@@ -6,6 +6,9 @@ import type {
   AuthorizationReceipt,
   ChangeRequestSnapshot,
   DecisionStatus,
+  InboxEvent,
+  InboxEventType,
+  InboxRevocationReason,
   McpDelegatedGrantRecord,
   RepositoryPermissionLevel,
   StoredCommandRecord,
@@ -25,6 +28,7 @@ import type {
   ChangeRequestKey,
   CommandId,
   CommitSha,
+  InterfaceSurface,
   McpGrantId,
   OrganizationId,
   RepositoryNodeId,
@@ -60,12 +64,17 @@ export interface RecordPendingDecisionResult {
 export interface CommitAuthorizedDecisionInput {
   readonly organizationId: OrganizationId
   readonly command: StoredCommandRecord
+  readonly confirmingActorUserId: UserId
+  readonly receiptSurface: InterfaceSurface
   readonly receiptId: AuthorizationReceiptId
   readonly verifiedPermission: RepositoryPermissionLevel
   readonly verifiedPermissionAtMs: number
+  readonly livePermissionMaxAgeMs: number
   readonly committedAtMs: number
+  readonly requirePendingWebAuthn?: boolean
   readonly webauthnChallengeId?: WebAuthnChallengeId
   readonly webauthnCredentialId?: WebAuthnCredentialId
+  readonly expectedSignCount?: number
   readonly nextSignCount?: number
   readonly consumeMcpGrantId?: McpGrantId
 }
@@ -79,9 +88,31 @@ export interface CommitAuthorizedDecisionResult {
 export interface ClaimActiveAttemptInput {
   readonly organizationId: OrganizationId
   readonly changeRequestKey: ChangeRequestKey
+  readonly commandId: CommandId
+  readonly commandSurface: InterfaceSurface
   readonly attemptId: AttemptId
   readonly headSha: CommitSha
   readonly tarballSha256: Sha256Hex
+}
+
+export interface ClaimActiveAttemptResult {
+  readonly attempt: ActiveAttemptSummary
+  readonly decisionVersion: number
+}
+
+export interface PublishInboxEventInput {
+  readonly organizationId: OrganizationId
+  readonly repositoryNodeId: RepositoryNodeId
+  readonly changeRequestKey: ChangeRequestKey
+  readonly decisionVersion: number
+  readonly attemptGeneration?: number
+  readonly eventType: InboxEventType
+  readonly emittedAtMs: number
+}
+
+export interface InboxEventsSlice {
+  readonly inboxVersion: number
+  readonly events: ReadonlyArray<InboxEvent>
 }
 
 export interface AuthorityStoreShape {
@@ -98,6 +129,13 @@ export interface AuthorityStoreShape {
     readonly repositoryNodeId: RepositoryNodeId
     readonly userId: UserId
   }) => Effect.Effect<RepoPermissionCheckResult, StoragePersistenceError>
+
+  readonly hasFreshOrgPermission: (input: {
+    readonly organizationId: OrganizationId
+    readonly userId: UserId
+    readonly nowMs: number
+    readonly maxAgeMs: number
+  }) => Effect.Effect<boolean, StoragePersistenceError>
 
   readonly getWebAuthnChallenge: (input: {
     readonly organizationId: OrganizationId
@@ -136,7 +174,9 @@ export interface AuthorityStoreShape {
     input: RecordPendingDecisionInput,
   ) => Effect.Effect<
     RecordPendingDecisionResult,
-    StaleVersionConflictError | StoragePersistenceError
+    | AuthorizationDeniedError
+    | StaleVersionConflictError
+    | StoragePersistenceError
   >
 
   readonly commitAuthorizedDecision: (
@@ -152,14 +192,38 @@ export interface AuthorityStoreShape {
   readonly claimActiveAttempt: (
     input: ClaimActiveAttemptInput,
   ) => Effect.Effect<
-    ActiveAttemptSummary,
-    ActiveAttemptConflictError | StoragePersistenceError
+    ClaimActiveAttemptResult,
+    | ActiveAttemptConflictError
+    | AuthorizationDeniedError
+    | StoragePersistenceError
   >
 
   readonly getChangeRequestSnapshot: (input: {
     readonly organizationId: OrganizationId
     readonly changeRequestKey: ChangeRequestKey
   }) => Effect.Effect<ChangeRequestSnapshot, StoragePersistenceError>
+
+  readonly publishInboxEvent: (
+    input: PublishInboxEventInput,
+  ) => Effect.Effect<{ readonly inboxVersion: number }, StoragePersistenceError>
+
+  readonly getInboxEvents: (input: {
+    readonly organizationId: OrganizationId
+    readonly sinceVersion: number
+    readonly limit: number
+  }) => Effect.Effect<InboxEventsSlice, StoragePersistenceError>
+
+  readonly isSubscriberRevoked: (input: {
+    readonly organizationId: OrganizationId
+    readonly actorUserId: UserId
+  }) => Effect.Effect<boolean, StoragePersistenceError>
+
+  readonly revokeSubscriber: (input: {
+    readonly organizationId: OrganizationId
+    readonly actorUserId: UserId
+    readonly reason: InboxRevocationReason
+    readonly revokedAtMs: number
+  }) => Effect.Effect<void, StoragePersistenceError>
 }
 
 export class AuthorityStore extends Context.Service<

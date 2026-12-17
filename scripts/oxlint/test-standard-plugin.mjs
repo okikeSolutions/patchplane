@@ -269,11 +269,27 @@ const onlyPropertyOrScenarioRule = {
           return
         }
 
-        const title = extractStaticString(node.arguments?.[0])
-        if (title === null) return
-
-        const callbackArg = node.arguments?.[1]
+        const args = node.arguments ?? []
+        let callbackArg
+        for (let i = args.length - 1; i >= 1; i -= 1) {
+          const candidate = unwrapTsExpr(args[i])
+          if (
+            candidate?.type === 'ArrowFunctionExpression' ||
+            candidate?.type === 'FunctionExpression'
+          ) {
+            callbackArg = candidate
+            break
+          }
+        }
         if (callbackArg && containsPropertyCheckCall(callbackArg)) return
+
+        const title = extractStaticString(args[0])
+        if (title === null) {
+          if (!hasStructuredGwtBody(callbackArg)) {
+            context.report({ node, messageId: 'bannedUnitTest' })
+          }
+          return
+        }
 
         if (!GWT_PATTERN.test(title)) {
           context.report({ node, messageId: 'bannedUnitTest' })

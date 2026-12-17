@@ -57,6 +57,11 @@ interface SecretPattern {
 
 const SECRET_VALUE_PATTERNS: ReadonlyArray<SecretPattern> = [
   { name: 'bearer_header', regex: /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/i },
+  { name: 'basic_auth_header', regex: /\bBasic\s+[A-Za-z0-9+/]{8,}={0,2}/i },
+  {
+    name: 'cookie_header',
+    regex: /\b(?:Set-)?Cookie\s*:\s*[^\r\n;]{4,}/i,
+  },
   {
     name: 'jwt_token',
     regex: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/,
@@ -69,7 +74,8 @@ const SECRET_VALUE_PATTERNS: ReadonlyArray<SecretPattern> = [
   { name: 'aws_access_key', regex: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/ },
   {
     name: 'presigned_url_signature',
-    regex: /[?&](?:X-Amz-Signature|X-Amz-Credential|Signature|sig)=[^&\s]+/i,
+    regex:
+      /[?&](?:X-Amz-Signature|X-Amz-Credential|X-Amz-Security-Token|X-Goog-Signature|X-Goog-Credential|Signature|sig)=[^&\s]+/i,
   },
   {
     name: 'postgres_credentials_uri',
@@ -82,7 +88,8 @@ const SECRET_VALUE_PATTERNS: ReadonlyArray<SecretPattern> = [
   },
   {
     name: 'mcp_session_id_key',
-    regex: /"mcp\.session\.id"\s*:\s*"(?!\[REDACTED\])[^"]+"/i,
+    regex:
+      /(?:"mcp[.-]session[.-]id"\s*:\s*"(?!\[REDACTED\])[^"]+"|\bmcp[.-]session[.-]id\s*[:=]\s*(?!\[REDACTED\])[^\s,;"]+)/i,
   },
 ]
 

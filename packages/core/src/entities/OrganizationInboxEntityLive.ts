@@ -1,35 +1,29 @@
-import * as Arr from 'effect/Array'
 import * as Clock from 'effect/Clock'
 import { Entity } from 'effect/cluster'
 import * as Effect from 'effect/Effect'
-import * as Ref from 'effect/Ref'
+import * as Match from 'effect/Match'
+import * as Option from 'effect/Option'
 import { OrganizationInboxEntity } from '@patchplane/contracts/cluster'
-import {
-  type InboxEvent,
-  LIVE_PERMISSION_MAX_AGE_MS,
-} from '@patchplane/domain/authority'
+import type { InboxEvent } from '@patchplane/domain/authority'
 import { AuthorizationDeniedError } from '@patchplane/domain/errors'
-import type { UserId } from '@patchplane/domain/ids'
+import { parseChangeRequestKey } from '@patchplane/domain/ids'
 import { recordAuthDenied } from '@patchplane/observability/Metrics'
 import { withObservedSpan } from '@patchplane/observability/Observability'
 import { AuthorityStore } from '../ports/AuthorityStore.ts'
+import { AuthorityPolicyConfig } from '../services/AuthorityService.ts'
 
 const MAX_RETAINED_INBOX_EVENTS = 250
-
-interface OrgInboxState {
-  readonly version: number
-  readonly events: ReadonlyArray<InboxEvent>
-  readonly revokedUsers: ReadonlySet<UserId>
-}
 
 /**
  * Stateless per-organization live fan-out entity (ADR 0011 §1).
  *
  * - Addressed by `OrganizationId` (enforces `payload.organizationId === entityId`).
- * - Assigns monotonic `inboxVersion` numbers.
- * - Filters every returned event per subscriber using live repository permissions.
- * - Actively evicts revoked subscribers (session expiry, GitHub membership
- *   revocation webhooks, or permission TTL expiry).
+ * - Projects monotonic `inboxVersion`, events, and subscriber revocations
+ *   directly from durable `AuthorityStore` (PostgreSQL), surviving DO
+ *   hibernation and runner restarts with zero volatile state loss.
+ * - Filters every returned event per subscriber using live repository
+ *   permissions and actively evicts subscribers on explicit revocation OR
+ *   permission TTL expiry / downgrade to `'none'`.
  *
  * @stability unstable
  */
@@ -37,11 +31,7 @@ export const OrganizationInboxEntityLive = OrganizationInboxEntity.toLayer(
   Effect.gen(function* () {
     const address = yield* Entity.CurrentAddress
     const store = yield* AuthorityStore
-    const stateRef = yield* Ref.make<OrgInboxState>({
-      version: 0,
-      events: [],
-      revokedUsers: new Set(),
-    })
+    const policy = yield* AuthorityPolicyConfig
 
     const assertEntityOrg = (organizationId: string) =>
       Effect.gen(function* () {
@@ -62,33 +52,44 @@ export const OrganizationInboxEntityLive = OrganizationInboxEntity.toLayer(
       PublishDecisionUpdate: (envelope) =>
         Effect.gen(function* () {
           yield* assertEntityOrg(envelope.payload.organizationId)
-          const nowMs = yield* Clock.currentTimeMillis
-          const inboxVersion = yield* Ref.modify(
-            stateRef,
-            (state): readonly [number, OrgInboxState] => {
-              const nextVersion = state.version + 1
-              const event: InboxEvent = {
-                inboxVersion: nextVersion,
-                organizationId: envelope.payload.organizationId,
-                repositoryNodeId: envelope.payload.repositoryNodeId,
-                changeRequestKey: envelope.payload.changeRequestKey,
-                decisionVersion: envelope.payload.decisionVersion,
-                eventType: envelope.payload.eventType,
-                emittedAtMs: nowMs,
-              }
-              const appended = [...state.events, event]
-              const trimmed = Arr.takeRight(appended, MAX_RETAINED_INBOX_EVENTS)
-              return [
-                nextVersion,
-                {
-                  ...state,
-                  version: nextVersion,
-                  events: trimmed,
-                },
-              ]
-            },
+          const parsedKey = parseChangeRequestKey(
+            envelope.payload.changeRequestKey,
           )
-          return { inboxVersion }
+          if (
+            Option.isNone(parsedKey) ||
+            parsedKey.value.organizationId !==
+              envelope.payload.organizationId ||
+            parsedKey.value.repositoryNodeId !==
+              envelope.payload.repositoryNodeId
+          ) {
+            yield* recordAuthDenied({
+              surface: 'web_inbox',
+              reason: 'tenant_mismatch',
+            })
+            return yield* AuthorizationDeniedError.make({
+              reason: 'tenant_mismatch',
+              surface: 'web_inbox',
+            })
+          }
+          const nowMs = yield* Clock.currentTimeMillis
+          const baseInput = {
+            organizationId: envelope.payload.organizationId,
+            repositoryNodeId: envelope.payload.repositoryNodeId,
+            changeRequestKey: envelope.payload.changeRequestKey,
+            decisionVersion: envelope.payload.decisionVersion,
+            eventType: envelope.payload.eventType,
+            emittedAtMs: nowMs,
+          }
+          const publishInput = Match.value(
+            envelope.payload.attemptGeneration,
+          ).pipe(
+            Match.when(Match.undefined, () => baseInput),
+            Match.orElse((attemptGeneration) => ({
+              ...baseInput,
+              attemptGeneration,
+            })),
+          )
+          return yield* store.publishInboxEvent(publishInput)
         }).pipe(
           withObservedSpan('OrganizationInboxEntity.PublishDecisionUpdate', {
             organizationId: envelope.payload.organizationId,
@@ -99,24 +100,42 @@ export const OrganizationInboxEntityLive = OrganizationInboxEntity.toLayer(
       GetFilteredEvents: (envelope) =>
         Effect.gen(function* () {
           yield* assertEntityOrg(envelope.payload.organizationId)
-          const state = yield* Ref.get(stateRef)
-          if (state.revokedUsers.has(envelope.payload.actorUserId)) {
+          const slice = yield* store.getInboxEvents({
+            organizationId: envelope.payload.organizationId,
+            sinceVersion: envelope.payload.sinceVersion,
+            limit: MAX_RETAINED_INBOX_EVENTS,
+          })
+          const revoked = yield* store.isSubscriberRevoked({
+            organizationId: envelope.payload.organizationId,
+            actorUserId: envelope.payload.actorUserId,
+          })
+          if (revoked) {
             return {
-              inboxVersion: state.version,
+              inboxVersion: slice.inboxVersion,
               events: [],
               evicted: true,
             }
           }
 
           const nowMs = yield* Clock.currentTimeMillis
-          const candidateEvents = Arr.filter(
-            state.events,
-            (evt) => evt.inboxVersion > envelope.payload.sinceVersion,
-          )
+          const hasFreshAccess = yield* store.hasFreshOrgPermission({
+            organizationId: envelope.payload.organizationId,
+            userId: envelope.payload.actorUserId,
+            nowMs,
+            maxAgeMs: policy.livePermissionMaxAgeMs,
+          })
+          if (!hasFreshAccess) {
+            return {
+              inboxVersion: slice.inboxVersion,
+              events: [],
+              evicted: true,
+            }
+          }
+
           const permitted: Array<InboxEvent> = []
           const repoCache = new Map<string, boolean>()
 
-          for (const evt of candidateEvents) {
+          for (const evt of slice.events) {
             const repoKey = String(evt.repositoryNodeId)
             let allowed = repoCache.get(repoKey)
             if (allowed === undefined) {
@@ -125,8 +144,9 @@ export const OrganizationInboxEntityLive = OrganizationInboxEntity.toLayer(
                 repositoryNodeId: evt.repositoryNodeId,
                 userId: envelope.payload.actorUserId,
               })
+              const checkNowMs = yield* Clock.currentTimeMillis
               const fresh =
-                nowMs - perm.verifiedAtMs <= LIVE_PERMISSION_MAX_AGE_MS
+                checkNowMs - perm.verifiedAtMs <= policy.livePermissionMaxAgeMs
               allowed = fresh && perm.permission !== 'none'
               repoCache.set(repoKey, allowed)
             }
@@ -136,7 +156,7 @@ export const OrganizationInboxEntityLive = OrganizationInboxEntity.toLayer(
           }
 
           return {
-            inboxVersion: state.version,
+            inboxVersion: slice.inboxVersion,
             events: permitted,
             evicted: false,
           }
@@ -149,13 +169,12 @@ export const OrganizationInboxEntityLive = OrganizationInboxEntity.toLayer(
       RevokeSubscriberAccess: (envelope) =>
         Effect.gen(function* () {
           yield* assertEntityOrg(envelope.payload.organizationId)
-          yield* Ref.update(stateRef, (state) => {
-            const nextRevoked = new Set(state.revokedUsers)
-            nextRevoked.add(envelope.payload.actorUserId)
-            return {
-              ...state,
-              revokedUsers: nextRevoked,
-            }
+          const nowMs = yield* Clock.currentTimeMillis
+          yield* store.revokeSubscriber({
+            organizationId: envelope.payload.organizationId,
+            actorUserId: envelope.payload.actorUserId,
+            reason: envelope.payload.reason,
+            revokedAtMs: nowMs,
           })
         }).pipe(
           withObservedSpan('OrganizationInboxEntity.RevokeSubscriberAccess', {

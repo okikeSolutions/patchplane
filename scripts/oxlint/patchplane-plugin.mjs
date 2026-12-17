@@ -11,6 +11,8 @@ const RUNTIME_NAMES = new Set([
   'runPromiseExit',
   'runSync',
   'runSyncExit',
+  'runFork',
+  'runCallback',
 ])
 
 const PROMISE_STATIC_METHODS = new Set([
@@ -36,7 +38,6 @@ function loadRegistry() {
     for (const entry of entries) {
       const normalized = String(entry.file).replaceAll('\\', '/')
       const current = byFile.get(normalized) ?? {
-        'runtime-entry': 0,
         'try-promise': 0,
         'async-boundary': 0,
         'native-promise': 0,
@@ -57,16 +58,55 @@ function relativeRepoPath(filename) {
   return path.relative(process.cwd(), filename).replaceAll('\\', '/')
 }
 
-function isProductionFile(relPath) {
+function isProductionOrFixtureFile(relPath) {
+  if (relPath.startsWith('tests/fixtures/')) {
+    return true
+  }
   if (!relPath.startsWith('packages/') && !relPath.startsWith('apps/')) {
     return false
   }
   return !relPath.endsWith('.test.ts') && !relPath.includes('/__tests__/')
 }
 
+function extractMemberName(memberExpr) {
+  if (
+    memberExpr.computed === false &&
+    memberExpr.property?.type === 'Identifier'
+  ) {
+    return memberExpr.property.name
+  }
+  if (
+    memberExpr.computed === true &&
+    memberExpr.property?.type === 'Literal' &&
+    typeof memberExpr.property.value === 'string'
+  ) {
+    return memberExpr.property.value
+  }
+  return undefined
+}
+
+function walkAst(node, visit, visited = new WeakSet()) {
+  if (!node || typeof node !== 'object' || visited.has(node)) return
+  visited.add(node)
+  visit(node)
+  for (const key of Object.keys(node)) {
+    if (key === 'parent') continue
+    const child = node[key]
+    if (Array.isArray(child)) {
+      for (const item of child) {
+        walkAst(item, visit, visited)
+      }
+    } else if (child && typeof child === 'object') {
+      walkAst(child, visit, visited)
+    }
+  }
+}
+
 function collectEffectBindings(program) {
+  const rootEffectNamespaces = new Set()
   const effectNamespaces = new Set()
   const effectNamed = new Map()
+
   for (const stmt of program.body ?? []) {
     if (stmt.type !== 'ImportDeclaration') continue
     const source = stmt.source?.value
@@ -87,6 +127,11 @@ function collectEffectBindings(program) {
         effectNamed.set(local, spec.imported?.name)
       } else if (
         source === 'effect' &&
+        spec.type === 'ImportNamespaceSpecifier'
+      ) {
+        rootEffectNamespaces.add(local)
+      } else if (
+        source === 'effect' &&
         spec.type === 'ImportSpecifier' &&
         spec.imported?.name === 'Effect'
       ) {
@@ -94,6 +139,68 @@ function collectEffectBindings(program) {
       }
     }
   }
+
+  const isEffectNamespaceExpr = (expr) => {
+    if (!expr) return false
+    if (expr.type === 'Identifier' && effectNamespaces.has(expr.name)) {
+      return true
+    }
+    if (
+      expr.type === 'MemberExpression' &&
+      expr.object?.type === 'Identifier' &&
+      rootEffectNamespaces.has(expr.object.name) &&
+      extractMemberName(expr) === 'Effect'
+    ) {
+      return true
+    }
+    return false
+  }
+
+  walkAst(program, (node) => {
+    if (node.type !== 'VariableDeclarator' || !node.init) return
+    if (node.id?.type === 'Identifier' && isEffectNamespaceExpr(node.init)) {
+      effectNamespaces.add(node.id.name)
+      return
+    }
+    if (node.id?.type === 'ObjectPattern' && isEffectNamespaceExpr(node.init)) {
+      for (const prop of node.id.properties ?? []) {
+        if (prop.type !== 'Property') continue
+        let keyName
+        if (prop.key?.type === 'Identifier') {
+          keyName = prop.key.name
+        } else if (
+          prop.key?.type === 'Literal' &&
+          typeof prop.key.value === 'string'
+        ) {
+          keyName = prop.key.value
+        }
+        let localName
+        if (prop.value?.type === 'Identifier') {
+          localName = prop.value.name
+        }
+        if (typeof keyName === 'string' && typeof localName === 'string') {
+          effectNamed.set(localName, keyName)
+        }
+      }
+    }
+    if (
+      node.id?.type === 'ObjectPattern' &&
+      node.init.type === 'Identifier' &&
+      rootEffectNamespaces.has(node.init.name)
+    ) {
+      for (const prop of node.id.properties ?? []) {
+        if (
+          prop.type === 'Property' &&
+          prop.key?.type === 'Identifier' &&
+          prop.key.name === 'Effect' &&
+          prop.value?.type === 'Identifier'
+        ) {
+          effectNamespaces.add(prop.value.name)
+        }
+      }
+    }
+  })
+
   return {
     callName(node) {
       if (node.type !== 'CallExpression') return undefined
@@ -103,12 +210,9 @@ function collectEffectBindings(program) {
       }
       if (
         callee.type === 'MemberExpression' &&
-        callee.computed === false &&
-        callee.object?.type === 'Identifier' &&
-        effectNamespaces.has(callee.object.name) &&
-        callee.property?.type === 'Identifier'
+        isEffectNamespaceExpr(callee.object)
       ) {
-        return callee.property.name
+        return extractMemberName(callee)
       }
       return undefined
     },
@@ -120,23 +224,20 @@ const noUnregisteredPromiseBoundary = {
     type: 'problem',
     docs: {
       description:
-        'Reject unregistered Promise orchestration, Effect.tryPromise, async/await, and Effect.run* entrypoints in production files.',
+        'Reject unregistered Promise orchestration, Effect.tryPromise, and async/await in production files.',
     },
     schema: [],
   },
   create(context) {
     const relPath = relativeRepoPath(context.filename)
-    const isFixture = relPath.startsWith('tests/fixtures/')
-    if (!isProductionFile(relPath) && !isFixture) return {}
+    if (!isProductionOrFixtureFile(relPath)) return {}
 
     const allowed = REGISTRY_BY_FILE.get(relPath) ?? {
-      'runtime-entry': 0,
       'try-promise': 0,
       'async-boundary': 0,
       'native-promise': 0,
     }
     const counts = {
-      'runtime-entry': 0,
       'try-promise': 0,
       'async-boundary': 0,
       'native-promise': 0,
@@ -198,14 +299,6 @@ const noUnregisteredPromiseBoundary = {
           )
           return
         }
-        if (typeof effName === 'string' && RUNTIME_NAMES.has(effName)) {
-          reportIfExceeded(
-            'runtime-entry',
-            node,
-            `Unregistered Effect.${effName} entrypoint. Register it in config/effect-boundaries.json.`,
-          )
-          return
-        }
         if (
           node.callee?.type === 'MemberExpression' &&
           node.callee.computed === false &&
@@ -254,7 +347,7 @@ const noDetachedEffectFork = {
   },
   create(context) {
     const relPath = relativeRepoPath(context.filename)
-    if (!isProductionFile(relPath)) return {}
+    if (!isProductionOrFixtureFile(relPath)) return {}
     /** @type {{ callName: (node: unknown) => string | undefined }} */
     let bindings = { callName: () => undefined }
     return {
@@ -285,7 +378,7 @@ const noThrowInEffectSync = {
   },
   create(context) {
     const relPath = relativeRepoPath(context.filename)
-    if (!isProductionFile(relPath)) return {}
+    if (!isProductionOrFixtureFile(relPath)) return {}
     /** @type {{ callName: (node: unknown) => string | undefined }} */
     let bindings = { callName: () => undefined }
     const syncStack = []
@@ -327,15 +420,24 @@ const noUntilExecutedVerificationQueue = {
   },
   create(context) {
     const relPath = relativeRepoPath(context.filename)
-    if (!isProductionFile(relPath)) return {}
+    if (!isProductionOrFixtureFile(relPath)) return {}
     return {
       Property(node) {
+        let val = node.value
+        while (
+          val &&
+          (val.type === 'TSAsExpression' ||
+            val.type === 'TSSatisfiesExpression' ||
+            val.type === 'ParenthesizedExpression')
+        ) {
+          val = val.expression
+        }
         if (
           node.computed === false &&
           node.key?.type === 'Identifier' &&
           node.key.name === 'deduplicate' &&
-          node.value?.type === 'Literal' &&
-          node.value.value === 'untilExecuted'
+          val?.type === 'Literal' &&
+          val.value === 'untilExecuted'
         ) {
           context.report({
             node,
@@ -348,11 +450,41 @@ const noUntilExecutedVerificationQueue = {
   },
 }
 
+const noRawEffectRun = {
+  meta: {
+    type: 'problem',
+    docs: {
+      description:
+        'Unconditionally ban raw Effect.runPromise / runPromiseExit / runSync / runSyncExit / runFork / runCallback across the repository; use ManagedRuntime, BunRuntime.runMain, or @effect/vitest.',
+    },
+    schema: [],
+  },
+  create(context) {
+    /** @type {{ callName: (node: unknown) => string | undefined }} */
+    let bindings = { callName: () => undefined }
+    return {
+      Program(node) {
+        bindings = collectEffectBindings(node)
+      },
+      CallExpression(node) {
+        const effName = bindings.callName(node)
+        if (typeof effName === 'string' && RUNTIME_NAMES.has(effName)) {
+          context.report({
+            node,
+            message: `Raw Effect.${effName} is banned. Use a scoped ManagedRuntime (ManagedRuntime.make(...)), BunRuntime.runMain(...), or @effect/vitest instead.`,
+          })
+        }
+      },
+    }
+  },
+}
+
 export default {
   meta: {
     name: 'patchplane',
   },
   rules: {
+    'no-raw-effect-run': noRawEffectRun,
     'no-unregistered-promise-boundary': noUnregisteredPromiseBoundary,
     'no-detached-effect-fork': noDetachedEffectFork,
     'no-throw-in-effect-sync': noThrowInEffectSync,

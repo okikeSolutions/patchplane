@@ -3,15 +3,13 @@ import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Ref from 'effect/Ref'
-import {
-  sanitizeTelemetryRecord,
-  sanitizeTelemetryString,
-} from './Redaction.ts'
+import { sanitizeTelemetryRecord } from './Redaction.ts'
+
+const SAFE_ERROR_TAG_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/
 
 export interface RecordedDefect {
   readonly operation: string
   readonly errorTag: string
-  readonly message: string
   readonly attributes: Readonly<Record<string, unknown>>
 }
 
@@ -26,35 +24,26 @@ export class DefectReporter extends Context.Service<
   }
 >()('@patchplane/observability/DefectReporter') {}
 
-const extractDefectSummary = (
-  cause: Cause.Cause<unknown>,
-): { readonly errorTag: string; readonly message: string } => {
+/**
+ * Normative S-20 / ADR 0012 / ADR 0013 defect scrubbing:
+ * never emit raw provider exception causes or free-form exception messages;
+ * scrub every defect strictly to a safe fixed error tag.
+ */
+export const scrubCauseToErrorTag = (cause: Cause.Cause<unknown>): string => {
   const squashed = Cause.squash(cause)
   if (
     typeof squashed === 'object' &&
     squashed !== null &&
     '_tag' in squashed &&
-    typeof squashed._tag === 'string'
+    typeof squashed._tag === 'string' &&
+    SAFE_ERROR_TAG_PATTERN.test(squashed._tag)
   ) {
-    let rawMsg = squashed._tag
-    if ('message' in squashed && typeof squashed.message === 'string') {
-      rawMsg = squashed.message
-    }
-    return {
-      errorTag: sanitizeTelemetryString(squashed._tag),
-      message: sanitizeTelemetryString(rawMsg),
-    }
+    return squashed._tag
   }
-  if (squashed instanceof Error) {
-    return {
-      errorTag: sanitizeTelemetryString(squashed.name),
-      message: sanitizeTelemetryString(squashed.message),
-    }
+  if (squashed instanceof Error && SAFE_ERROR_TAG_PATTERN.test(squashed.name)) {
+    return squashed.name
   }
-  return {
-    errorTag: 'UnknownDefect',
-    message: sanitizeTelemetryString(String(squashed)),
-  }
+  return 'UnknownDefect'
 }
 
 export const DefectReporterLive = Layer.succeed(
@@ -62,12 +51,11 @@ export const DefectReporterLive = Layer.succeed(
   DefectReporter.of({
     report: Effect.fn('DefectReporter.report')(
       function* (operation, cause, attributes) {
-        const summary = extractDefectSummary(cause)
+        const errorTag = scrubCauseToErrorTag(cause)
         const sanitized = sanitizeTelemetryRecord({
-          operation,
-          errorTag: summary.errorTag,
-          message: summary.message,
           ...attributes,
+          operation,
+          errorTag,
         })
         yield* Effect.logError('Unhandled Patchplane defect', sanitized)
       },
@@ -79,11 +67,10 @@ export const makeInMemoryDefectReporter = Effect.gen(function* () {
   const ref = yield* Ref.make<ReadonlyArray<RecordedDefect>>([])
   const service = DefectReporter.of({
     report: (operation, cause, attributes) => {
-      const summary = extractDefectSummary(cause)
+      const errorTag = scrubCauseToErrorTag(cause)
       const entry: RecordedDefect = {
         operation,
-        errorTag: summary.errorTag,
-        message: summary.message,
+        errorTag,
         attributes: sanitizeTelemetryRecord(attributes ?? {}),
       }
       return Ref.update(ref, (current) => [...current, entry])

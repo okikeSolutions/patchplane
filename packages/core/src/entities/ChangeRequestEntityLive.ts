@@ -30,6 +30,7 @@ export const ChangeRequestEntityLive = ChangeRequestEntity.toLayer(
 
     const notifyInbox = (input: {
       readonly decisionVersion: number
+      readonly attemptGeneration?: number
       readonly eventType: InboxEventType
     }) =>
       Effect.gen(function* () {
@@ -40,15 +41,31 @@ export const ChangeRequestEntityLive = ChangeRequestEntity.toLayer(
         const parts = parsed.value
         const changeRequestKey = makeChangeRequestKey(parts)
         const orgClient = inboxClient(parts.organizationId)
-        yield* orgClient
-          .PublishDecisionUpdate({
-            organizationId: parts.organizationId,
-            repositoryNodeId: parts.repositoryNodeId,
-            changeRequestKey,
-            decisionVersion: input.decisionVersion,
-            eventType: input.eventType,
-          })
-          .pipe(Effect.ignore)
+        const basePayload = {
+          organizationId: parts.organizationId,
+          repositoryNodeId: parts.repositoryNodeId,
+          changeRequestKey,
+          decisionVersion: input.decisionVersion,
+          eventType: input.eventType,
+        }
+        const payload = Match.value(input.attemptGeneration).pipe(
+          Match.when(Match.undefined, () => basePayload),
+          Match.orElse((attemptGeneration) => ({
+            ...basePayload,
+            attemptGeneration,
+          })),
+        )
+        yield* orgClient.PublishDecisionUpdate(payload).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning('inbox_fanout_failed').pipe(
+              Effect.annotateLogs({
+                organizationId: parts.organizationId,
+                eventType: input.eventType,
+                errorTag: error._tag,
+              }),
+            ),
+          ),
+        )
       })
 
     return ChangeRequestEntity.of({
@@ -85,6 +102,7 @@ export const ChangeRequestEntityLive = ChangeRequestEntity.toLayer(
               entityKey: address.entityId,
               organizationId: envelope.payload.organizationId,
               commandId: envelope.payload.commandId,
+              confirmingUserId: envelope.payload.confirmingUserId,
               webauthnChallengeId: envelope.payload.webauthnChallengeId,
             })
             .pipe(
@@ -106,7 +124,7 @@ export const ChangeRequestEntityLive = ChangeRequestEntity.toLayer(
 
       StartVerificationAttempt: (envelope) =>
         Effect.gen(function* () {
-          const attempt = yield* authority
+          const claimed = yield* authority
             .startVerificationAttempt({
               entityKey: address.entityId,
               organizationId: envelope.payload.organizationId,
@@ -123,13 +141,14 @@ export const ChangeRequestEntityLive = ChangeRequestEntity.toLayer(
             )
 
           yield* notifyInbox({
-            decisionVersion: attempt.generation,
+            decisionVersion: claimed.decisionVersion,
+            attemptGeneration: claimed.attempt.generation,
             eventType: 'attempt_started',
           })
           return {
-            attemptId: attempt.attemptId,
-            generation: attempt.generation,
-            status: attempt.status,
+            attemptId: claimed.attempt.attemptId,
+            generation: claimed.attempt.generation,
+            status: claimed.attempt.status,
           }
         }),
 
@@ -139,6 +158,7 @@ export const ChangeRequestEntityLive = ChangeRequestEntity.toLayer(
             entityKey: address.entityId,
             organizationId: envelope.payload.organizationId,
             actorUserId: envelope.payload.actorUserId,
+            surface: envelope.payload.surface,
           })
           .pipe(
             withObservedSpan('ChangeRequestEntity.GetSnapshot', {

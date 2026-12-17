@@ -22,6 +22,7 @@ import {
   ChangeRequestKey,
   CommandId,
   CommitSha,
+  InterfaceSurface,
   OrganizationId,
   RepositoryNodeId,
   Sha256Hex,
@@ -77,6 +78,7 @@ export const ChangeRequestEntity = Entity.make('ChangeRequest', [
     payload: {
       commandId: CommandId,
       organizationId: OrganizationId,
+      confirmingUserId: UserId,
       webauthnChallengeId: WebAuthnChallengeId,
     },
     success: Schema.Struct({
@@ -107,6 +109,7 @@ export const ChangeRequestEntity = Entity.make('ChangeRequest', [
     payload: {
       organizationId: OrganizationId,
       actorUserId: UserId,
+      surface: InterfaceSurface,
     },
     success: ChangeRequestSnapshot,
     error: ReadSnapshotError,
@@ -126,13 +129,16 @@ export const OrganizationInboxEntity = Entity.make('OrganizationInbox', [
       organizationId: OrganizationId,
       repositoryNodeId: RepositoryNodeId,
       changeRequestKey: ChangeRequestKey,
-      decisionVersion: Schema.Int,
+      decisionVersion: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+      attemptGeneration: Schema.optional(
+        Schema.Int.check(Schema.isGreaterThan(0)),
+      ),
       eventType: InboxEventType,
     },
     success: Schema.Struct({
       inboxVersion: Schema.Int,
     }),
-    error: AuthorizationDeniedError,
+    error: Schema.Union([AuthorizationDeniedError, StoragePersistenceError]),
   }),
 
   Rpc.make('GetFilteredEvents', {
@@ -156,6 +162,6 @@ export const OrganizationInboxEntity = Entity.make('OrganizationInbox', [
       reason: InboxRevocationReason,
     },
     success: Schema.Void,
-    error: AuthorizationDeniedError,
+    error: Schema.Union([AuthorizationDeniedError, StoragePersistenceError]),
   }),
 ])

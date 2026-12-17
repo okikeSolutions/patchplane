@@ -20,7 +20,10 @@ import * as Schema from 'effect/Schema'
 import * as Semaphore from 'effect/Semaphore'
 import * as Str from 'effect/String'
 import type { InterfaceSurface, OrganizationId } from '@patchplane/domain/ids'
-import { sanitizeTelemetryRecord } from './Redaction.ts'
+import {
+  sanitizeTelemetryRecord,
+  sanitizeTelemetryString,
+} from './Redaction.ts'
 
 export interface BufferedAnalyticsEvent {
   readonly uuid: string
@@ -147,7 +150,7 @@ export const defaultAnalyticsConfig = (
   enabled: Option.none(),
   policyDenied: false,
   environment: {},
-  serviceVersion: '2.0.0-phase0',
+  serviceVersion: '2.0.0-phase1',
   runtimeHost: 'cloudflare-workers',
   flushBatchSize: DEFAULT_FLUSH_BATCH_SIZE,
   maxBufferedEvents: DEFAULT_MAX_BUFFERED_EVENTS,
@@ -190,14 +193,12 @@ const makeAnalyticsCore = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient
   const crypto = yield* SecureRandom.SecureRandom
 
-  const enabledByDefault = !isCiEnvironment(config.environment)
-  const enabledAtStartup = Option.getOrElse(
-    config.enabled,
-    () => enabledByDefault,
-  )
-  // Policy can turn telemetry off over env defaults, never force it on.
+  const requestedEnabled = Option.getOrElse(config.enabled, () => true)
+  // Policy, CI, and DNT opt-out always switch telemetry off; explicit opt-in
+  // can never force telemetry on in CI, under DO_NOT_TRACK, or when policyDenied.
   const isEnabled =
-    enabledAtStartup &&
+    requestedEnabled &&
+    !isCiEnvironment(config.environment) &&
     !config.policyDenied &&
     !isDoNotTrackSet(config.environment) &&
     config.distinctId.length > 0
@@ -235,7 +236,7 @@ const makeAnalyticsCore = Effect.gen(function* () {
           })
           const nextEvent: BufferedAnalyticsEvent = {
             uuid,
-            event,
+            event: sanitizeTelemetryString(event),
             properties: sanitizedProperties,
             capturedAt: DateTime.formatIso(now),
             anonymous,
@@ -354,8 +355,16 @@ const makeAnalyticsCore = Effect.gen(function* () {
         failedBatch: [],
         batchAttempts: 0,
         firstFailedAt: 0,
-        failures,
-        retryAt,
+        failures: Match.value(rejected).pipe(
+          Match.when(true, () => 0),
+          Match.when(false, () => failures),
+          Match.exhaustive,
+        ),
+        retryAt: Match.value(rejected).pipe(
+          Match.when(true, () => 0),
+          Match.when(false, () => retryAt),
+          Match.exhaustive,
+        ),
       })
       const dropReason = Match.value(rejected).pipe(
         Match.when(
@@ -490,6 +499,7 @@ export const AnalyticsServiceNoopLayer = Layer.succeed(
 /** @stability unstable */
 export const makeInMemoryAnalyticsService = Effect.gen(function* () {
   const eventsRef = yield* Ref.make<ReadonlyArray<BufferedAnalyticsEvent>>([])
+  const recordedSurfacesRef = yield* Ref.make<ReadonlySet<string>>(new Set())
   const crypto = yield* SecureRandom.SecureRandom
 
   const record: AnalyticsService['Service']['record'] = (
@@ -502,12 +512,18 @@ export const makeInMemoryAnalyticsService = Effect.gen(function* () {
       const now = yield* DateTime.now
       const entry: BufferedAnalyticsEvent = {
         uuid,
-        event,
+        event: sanitizeTelemetryString(event),
         properties: sanitizeTelemetryRecord(properties ?? {}),
         capturedAt: DateTime.formatIso(now),
         anonymous: options?.anonymous === true,
       }
-      yield* Ref.update(eventsRef, (current) => [...current, entry])
+      yield* Ref.update(eventsRef, (current) => {
+        const appended = [...current, entry]
+        if (appended.length > DEFAULT_MAX_BUFFERED_EVENTS) {
+          return appended.slice(appended.length - DEFAULT_MAX_BUFFERED_EVENTS)
+        }
+        return appended
+      })
       return true
     }).pipe(Effect.orElseSucceed(() => false))
 
@@ -518,7 +534,25 @@ export const makeInMemoryAnalyticsService = Effect.gen(function* () {
       Effect.forEach(
         observations,
         ({ organizationId, surface }) =>
-          record('org.surface_observed', { organizationId, surface }),
+          Ref.modify(recordedSurfacesRef, (seen) => {
+            const key = `${organizationId}:${surface}`
+            if (seen.has(key) || seen.size >= MAX_RECORDED_ORG_SURFACES) {
+              return [false, seen] as const
+            }
+            const next = new Set(seen)
+            next.add(key)
+            return [true, next] as const
+          }).pipe(
+            Effect.flatMap((isNew) =>
+              Match.value(isNew).pipe(
+                Match.when(true, () =>
+                  record('org.surface_observed', { organizationId, surface }),
+                ),
+                Match.when(false, () => Effect.void),
+                Match.exhaustive,
+              ),
+            ),
+          ),
         { concurrency: 1, discard: true },
       ),
   })

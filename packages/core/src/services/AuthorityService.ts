@@ -4,15 +4,18 @@ import * as Context from 'effect/Context'
 import * as SecureRandom from 'effect/crypto/SecureRandom'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Match from 'effect/Match'
 import * as Option from 'effect/Option'
 import {
-  type ActiveAttemptSummary,
   type ChangeRequestSnapshot,
+  computeWebAuthnChallengeDigest,
   type DecisionStatus,
   hasWriteOrHigherRepoPermission,
   isAllowedDelegatedMcpConfigKey,
   isHumanAttestedAction,
+  isSurfaceAllowedToInitiate,
   LIVE_PERMISSION_MAX_AGE_MS,
+  WEBAUTHN_CHALLENGE_MAX_TTL_MS,
 } from '@patchplane/domain/authority'
 import {
   type ActiveAttemptConflictError,
@@ -40,7 +43,10 @@ import {
   recordMcpGrantDenied,
 } from '@patchplane/observability/Metrics'
 import { withObservedSpan } from '@patchplane/observability/Observability'
-import { AuthorityStore } from '../ports/AuthorityStore.ts'
+import {
+  AuthorityStore,
+  type ClaimActiveAttemptResult,
+} from '../ports/AuthorityStore.ts'
 
 export interface AuthorityPolicyConfigShape {
   readonly expectedInboxRpId: string
@@ -89,6 +95,7 @@ export interface AuthorityServiceShape {
     readonly entityKey: string
     readonly organizationId: OrganizationId
     readonly commandId: CommandId
+    readonly confirmingUserId: UserId
     readonly webauthnChallengeId: WebAuthnChallengeId
   }) => Effect.Effect<
     ConfirmDecisionResult,
@@ -106,7 +113,7 @@ export interface AuthorityServiceShape {
     readonly headSha: CommitSha
     readonly tarballSha256: Sha256Hex
   }) => Effect.Effect<
-    ActiveAttemptSummary,
+    ClaimActiveAttemptResult,
     | AuthorizationDeniedError
     | ActiveAttemptConflictError
     | CommandNotFoundError
@@ -117,6 +124,7 @@ export interface AuthorityServiceShape {
     readonly entityKey: string
     readonly organizationId: OrganizationId
     readonly actorUserId: UserId
+    readonly surface: InterfaceSurface
   }) => Effect.Effect<
     ChangeRequestSnapshot,
     AuthorizationDeniedError | StoragePersistenceError
@@ -192,12 +200,12 @@ export const AuthorityServiceLive = Layer.effect(
         organizationId: input.organizationId,
         surface: input.surface,
       })
-      const nowMs = yield* Clock.currentTimeMillis
       const livePerm = yield* store.checkLiveRepoPermission({
         organizationId: input.organizationId,
         repositoryNodeId: parts.repositoryNodeId,
         userId: input.userId,
       })
+      const nowMs = yield* Clock.currentTimeMillis
       if (nowMs - livePerm.verifiedAtMs > policy.livePermissionMaxAgeMs) {
         return yield* deny({
           reason: 'stale_github_permission',
@@ -244,6 +252,25 @@ export const AuthorityServiceLive = Layer.effect(
         })
       }
 
+      if (command.actionKind === 'start_verification_attempt') {
+        return yield* deny({
+          reason: 'action_kind_mismatch',
+          surface: command.actor.surface,
+        })
+      }
+
+      if (
+        !isSurfaceAllowedToInitiate({
+          actionKind: command.actionKind,
+          surface: command.actor.surface,
+        })
+      ) {
+        return yield* deny({
+          reason: 'surface_action_forbidden',
+          surface: command.actor.surface,
+        })
+      }
+
       const { parts, livePerm, nowMs } = yield* verifyTenantAndRepoAuthority({
         entityKey: input.entityKey,
         organizationId: input.organizationId,
@@ -252,129 +279,172 @@ export const AuthorityServiceLive = Layer.effect(
         requireWrite: true,
       })
 
-      // Normative S-02 / ADR 0011 invariant: no bearer-only completion for any
-      // human-attested action category across Web Inbox, GitHub, CLI, or MCP.
-      if (isHumanAttestedAction(command.actionKind)) {
-        const pending = yield* store
-          .recordPendingDecision({
-            organizationId: input.organizationId,
-            command,
-          })
-          .pipe(
-            withObservedSpan('AuthorityService.recordPendingHumanAttested', {
+      return yield* Match.value(command.actionKind).pipe(
+        Match.whenOr(
+          'requirement_approval',
+          'waiver',
+          'extension_activation',
+          'policy_budget_egress_change',
+          'mcp_grant_issuance',
+          'derived_check_challenge',
+          'check_promotion',
+          () => {
+            if (
+              command.status !== 'queued' &&
+              command.status !== 'pending_webauthn'
+            ) {
+              return deny({
+                reason: 'command_not_pending',
+                surface: command.actor.surface,
+              })
+            }
+            // Normative S-02 / ADR 0011 invariant: no bearer-only completion for any
+            // human-attested action category across Web Inbox, GitHub, CLI, or MCP.
+            return store
+              .recordPendingDecision({
+                organizationId: input.organizationId,
+                command,
+              })
+              .pipe(
+                withObservedSpan(
+                  'AuthorityService.recordPendingHumanAttested',
+                  {
+                    organizationId: input.organizationId,
+                    surface: command.actor.surface,
+                    actionKind: command.actionKind,
+                  },
+                ),
+                Effect.map((pending) => ({
+                  decisionVersion: pending.decisionVersion,
+                  status: pending.status,
+                })),
+              )
+          },
+        ),
+        Match.when('delegated_config_update', () =>
+          Effect.gen(function* () {
+            if (command.status !== 'queued') {
+              return yield* deny({
+                reason: 'command_not_pending',
+                surface: command.actor.surface,
+              })
+            }
+            if (
+              command.configKey === undefined ||
+              !isAllowedDelegatedMcpConfigKey(command.configKey)
+            ) {
+              yield* recordMcpGrantDenied('disallowed_config_key')
+              return yield* deny({
+                reason: 'disallowed_config_key',
+                surface: command.actor.surface,
+              })
+            }
+
+            if (command.actor.surface === 'mcp') {
+              const grantId = command.actor.mcpGrantId
+              if (grantId === undefined) {
+                yield* recordMcpGrantDenied('grant_invalid_or_revoked')
+                return yield* deny({
+                  reason: 'grant_invalid_or_revoked',
+                  surface: command.actor.surface,
+                })
+              }
+              const maybeGrant = yield* store.getMcpGrant({
+                organizationId: input.organizationId,
+                grantId,
+              })
+              if (Option.isNone(maybeGrant)) {
+                yield* recordMcpGrantDenied('grant_invalid_or_revoked')
+                return yield* deny({
+                  reason: 'grant_invalid_or_revoked',
+                  surface: command.actor.surface,
+                })
+              }
+              const grant = maybeGrant.value
+              if (
+                grant.revokedAtMs !== undefined ||
+                nowMs > grant.expiresAtMs ||
+                nowMs > grant.idleExpiresAtMs ||
+                grant.usedCalls >= grant.maxCalls
+              ) {
+                yield* recordMcpGrantDenied('grant_invalid_or_revoked')
+                return yield* deny({
+                  reason: 'grant_invalid_or_revoked',
+                  surface: command.actor.surface,
+                })
+              }
+              // Normative S-05 7-tuple binding (fail-closed on oauthClientId, tokenId, grantedByUserId)
+              if (
+                grant.organizationId !== input.organizationId ||
+                grant.repositoryNodeId !== parts.repositoryNodeId ||
+                grant.changeRequestKey !== command.changeRequestKey ||
+                grant.grantedByUserId !== command.actor.userId ||
+                command.actor.oauthClientId === undefined ||
+                grant.oauthClientId !== command.actor.oauthClientId ||
+                command.actor.tokenId === undefined ||
+                grant.tokenId !== command.actor.tokenId
+              ) {
+                yield* recordMcpGrantDenied('grant_scope_mismatch')
+                return yield* deny({
+                  reason: 'grant_scope_mismatch',
+                  surface: command.actor.surface,
+                })
+              }
+              const allowedByGrant = Arr.some(
+                grant.allowedKeys,
+                (k) => k === command.configKey,
+              )
+              if (!allowedByGrant) {
+                yield* recordMcpGrantDenied('disallowed_config_key')
+                return yield* deny({
+                  reason: 'disallowed_config_key',
+                  surface: command.actor.surface,
+                })
+              }
+
+              const receiptId = yield* generateReceiptId
+              const committedAtMs = yield* Clock.currentTimeMillis
+              const committed = yield* store.commitAuthorizedDecision({
+                organizationId: input.organizationId,
+                command,
+                confirmingActorUserId: command.actor.userId,
+                receiptSurface: command.actor.surface,
+                receiptId,
+                verifiedPermission: livePerm.permission,
+                verifiedPermissionAtMs: livePerm.verifiedAtMs,
+                livePermissionMaxAgeMs: policy.livePermissionMaxAgeMs,
+                committedAtMs,
+                consumeMcpGrantId: grant.grantId,
+              })
+              return {
+                decisionVersion: committed.decisionVersion,
+                status: committed.status,
+                authorizationReceiptId: committed.receipt.receiptId,
+              }
+            }
+
+            const receiptId = yield* generateReceiptId
+            const committedAtMs = yield* Clock.currentTimeMillis
+            const committed = yield* store.commitAuthorizedDecision({
               organizationId: input.organizationId,
-              surface: command.actor.surface,
-              actionKind: command.actionKind,
-            }),
-          )
-        return {
-          decisionVersion: pending.decisionVersion,
-          status: pending.status,
-        }
-      }
-
-      if (command.actionKind === 'delegated_config_update') {
-        if (
-          command.configKey === undefined ||
-          !isAllowedDelegatedMcpConfigKey(command.configKey)
-        ) {
-          yield* recordMcpGrantDenied('disallowed_config_key')
-          return yield* deny({
-            reason: 'disallowed_config_key',
-            surface: command.actor.surface,
-          })
-        }
-
-        if (command.actor.surface === 'mcp') {
-          const grantId = command.actor.mcpGrantId
-          if (grantId === undefined) {
-            yield* recordMcpGrantDenied('grant_invalid_or_revoked')
-            return yield* deny({
-              reason: 'grant_invalid_or_revoked',
-              surface: command.actor.surface,
+              command,
+              confirmingActorUserId: command.actor.userId,
+              receiptSurface: command.actor.surface,
+              receiptId,
+              verifiedPermission: livePerm.permission,
+              verifiedPermissionAtMs: livePerm.verifiedAtMs,
+              livePermissionMaxAgeMs: policy.livePermissionMaxAgeMs,
+              committedAtMs,
             })
-          }
-          const maybeGrant = yield* store.getMcpGrant({
-            organizationId: input.organizationId,
-            grantId,
-          })
-          if (Option.isNone(maybeGrant)) {
-            yield* recordMcpGrantDenied('grant_invalid_or_revoked')
-            return yield* deny({
-              reason: 'grant_invalid_or_revoked',
-              surface: command.actor.surface,
-            })
-          }
-          const grant = maybeGrant.value
-          if (
-            grant.revokedAtMs !== undefined ||
-            nowMs > grant.expiresAtMs ||
-            nowMs > grant.idleExpiresAtMs ||
-            grant.usedCalls >= grant.maxCalls
-          ) {
-            yield* recordMcpGrantDenied('grant_invalid_or_revoked')
-            return yield* deny({
-              reason: 'grant_invalid_or_revoked',
-              surface: command.actor.surface,
-            })
-          }
-          if (
-            grant.organizationId !== input.organizationId ||
-            grant.repositoryNodeId !== parts.repositoryNodeId ||
-            grant.changeRequestKey !== command.changeRequestKey ||
-            (command.actor.oauthClientId !== undefined &&
-              grant.oauthClientId !== command.actor.oauthClientId)
-          ) {
-            yield* recordMcpGrantDenied('grant_scope_mismatch')
-            return yield* deny({
-              reason: 'grant_scope_mismatch',
-              surface: command.actor.surface,
-            })
-          }
-          const allowedByGrant = Arr.some(
-            grant.allowedKeys,
-            (k) => k === command.configKey,
-          )
-          if (!allowedByGrant) {
-            yield* recordMcpGrantDenied('disallowed_config_key')
-            return yield* deny({
-              reason: 'disallowed_config_key',
-              surface: command.actor.surface,
-            })
-          }
-
-          const receiptId = yield* generateReceiptId
-          const committed = yield* store.commitAuthorizedDecision({
-            organizationId: input.organizationId,
-            command,
-            receiptId,
-            verifiedPermission: livePerm.permission,
-            verifiedPermissionAtMs: livePerm.verifiedAtMs,
-            committedAtMs: nowMs,
-            consumeMcpGrantId: grant.grantId,
-          })
-          return {
-            decisionVersion: committed.decisionVersion,
-            status: committed.status,
-            authorizationReceiptId: committed.receipt.receiptId,
-          }
-        }
-      }
-
-      const receiptId = yield* generateReceiptId
-      const committed = yield* store.commitAuthorizedDecision({
-        organizationId: input.organizationId,
-        command,
-        receiptId,
-        verifiedPermission: livePerm.permission,
-        verifiedPermissionAtMs: livePerm.verifiedAtMs,
-        committedAtMs: nowMs,
-      })
-      return {
-        decisionVersion: committed.decisionVersion,
-        status: committed.status,
-        authorizationReceiptId: committed.receipt.receiptId,
-      }
+            return {
+              decisionVersion: committed.decisionVersion,
+              status: committed.status,
+              authorizationReceiptId: committed.receipt.receiptId,
+            }
+          }),
+        ),
+        Match.exhaustive,
+      )
     })
 
     const confirmHumanAttestedDecision: AuthorityServiceShape['confirmHumanAttestedDecision'] =
@@ -392,6 +462,7 @@ export const AuthorityServiceLive = Layer.effect(
           const command = maybeCommand.value
           if (
             command.organizationId !== input.organizationId ||
+            command.actor.organizationId !== input.organizationId ||
             String(command.changeRequestKey) !== input.entityKey
           ) {
             return yield* deny({
@@ -399,11 +470,24 @@ export const AuthorityServiceLive = Layer.effect(
               surface: 'web_inbox',
             })
           }
+          if (!isHumanAttestedAction(command.actionKind)) {
+            return yield* deny({
+              reason: 'action_kind_mismatch',
+              surface: 'web_inbox',
+            })
+          }
+          if (command.status !== 'pending_webauthn') {
+            return yield* deny({
+              reason: 'command_not_pending',
+              surface: 'web_inbox',
+            })
+          }
 
+          // Verify live write+ repo authority of the CONFIRMING human maintainer
           const { livePerm, nowMs } = yield* verifyTenantAndRepoAuthority({
             entityKey: input.entityKey,
             organizationId: input.organizationId,
-            userId: command.actor.userId,
+            userId: input.confirmingUserId,
             surface: 'web_inbox',
             requireWrite: true,
           })
@@ -420,11 +504,22 @@ export const AuthorityServiceLive = Layer.effect(
           }
           const challenge = maybeChallenge.value
           if (
+            challenge.expiresAtMs < challenge.createdAtMs ||
+            challenge.expiresAtMs - challenge.createdAtMs >
+              WEBAUTHN_CHALLENGE_MAX_TTL_MS
+          ) {
+            return yield* deny({
+              reason: 'challenge_ttl_exceeded',
+              surface: 'web_inbox',
+            })
+          }
+          if (
             challenge.consumedAtMs !== undefined ||
             nowMs > challenge.expiresAtMs ||
+            challenge.organizationId !== input.organizationId ||
             challenge.commandId !== command.commandId ||
             challenge.changeRequestKey !== command.changeRequestKey ||
-            challenge.actorUserId !== command.actor.userId
+            challenge.actorUserId !== input.confirmingUserId
           ) {
             return yield* deny({
               reason: 'challenge_invalid_or_expired',
@@ -458,7 +553,21 @@ export const AuthorityServiceLive = Layer.effect(
               surface: 'web_inbox',
             })
           }
-          if (proof.presentedDigest !== challenge.expectedDigest) {
+
+          const canonicalDigest = computeWebAuthnChallengeDigest({
+            commandId: command.commandId,
+            actionKind: command.actionKind,
+            expectedDecisionVersion: command.expectedDecisionVersion,
+            proposalVersionDigest: command.proposalVersionDigest,
+            actorUserId: input.confirmingUserId,
+            changeRequestKey: command.changeRequestKey,
+            nonce: challenge.nonce,
+            expiresAtMs: challenge.expiresAtMs,
+          })
+          if (
+            challenge.expectedDigest !== canonicalDigest ||
+            proof.presentedDigest !== canonicalDigest
+          ) {
             return yield* deny({
               reason: 'challenge_digest_mismatch',
               surface: 'web_inbox',
@@ -467,7 +576,7 @@ export const AuthorityServiceLive = Layer.effect(
 
           const maybeCredential = yield* store.getWebAuthnCredential({
             organizationId: input.organizationId,
-            userId: command.actor.userId,
+            userId: input.confirmingUserId,
             credentialId: proof.credentialId,
           })
           if (Option.isNone(maybeCredential)) {
@@ -496,15 +605,21 @@ export const AuthorityServiceLive = Layer.effect(
           }
 
           const receiptId = yield* generateReceiptId
+          const committedAtMs = yield* Clock.currentTimeMillis
           const committed = yield* store.commitAuthorizedDecision({
             organizationId: input.organizationId,
             command,
+            confirmingActorUserId: input.confirmingUserId,
+            receiptSurface: 'web_inbox',
             receiptId,
             verifiedPermission: livePerm.permission,
             verifiedPermissionAtMs: livePerm.verifiedAtMs,
-            committedAtMs: nowMs,
+            livePermissionMaxAgeMs: policy.livePermissionMaxAgeMs,
+            committedAtMs,
+            requirePendingWebAuthn: true,
             webauthnChallengeId: challenge.challengeId,
             webauthnCredentialId: credential.credentialId,
+            expectedSignCount: credential.signCount,
             nextSignCount: proof.signCount,
           })
           return {
@@ -529,10 +644,23 @@ export const AuthorityServiceLive = Layer.effect(
         const command = maybeCommand.value
         if (
           command.organizationId !== input.organizationId ||
+          command.actor.organizationId !== input.organizationId ||
           String(command.changeRequestKey) !== input.entityKey
         ) {
           return yield* deny({
             reason: 'tenant_mismatch',
+            surface: command.actor.surface,
+          })
+        }
+        if (command.actionKind !== 'start_verification_attempt') {
+          return yield* deny({
+            reason: 'action_kind_mismatch',
+            surface: command.actor.surface,
+          })
+        }
+        if (command.status !== 'queued') {
+          return yield* deny({
+            reason: 'command_not_pending',
             surface: command.actor.surface,
           })
         }
@@ -548,6 +676,8 @@ export const AuthorityServiceLive = Layer.effect(
         return yield* store.claimActiveAttempt({
           organizationId: input.organizationId,
           changeRequestKey: command.changeRequestKey,
+          commandId: command.commandId,
+          commandSurface: command.actor.surface,
           attemptId: input.attemptId,
           headSha: input.headSha,
           tarballSha256: input.tarballSha256,
@@ -557,23 +687,16 @@ export const AuthorityServiceLive = Layer.effect(
     const getSnapshot: AuthorityServiceShape['getSnapshot'] = Effect.fn(
       'AuthorityService.getSnapshot',
     )(function* (input) {
-      yield* verifyTenantAndRepoAuthority({
+      const { parts } = yield* verifyTenantAndRepoAuthority({
         entityKey: input.entityKey,
         organizationId: input.organizationId,
         userId: input.actorUserId,
-        surface: 'web_inbox',
+        surface: input.surface,
         requireWrite: false,
       })
-      const parsed = parseChangeRequestKey(input.entityKey)
-      if (Option.isNone(parsed)) {
-        return yield* deny({
-          reason: 'invalid_entity_key',
-          surface: 'web_inbox',
-        })
-      }
       return yield* store.getChangeRequestSnapshot({
         organizationId: input.organizationId,
-        changeRequestKey: makeChangeRequestKey(parsed.value),
+        changeRequestKey: makeChangeRequestKey(parts),
       })
     })
 

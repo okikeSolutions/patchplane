@@ -1,4 +1,4 @@
-import * as Duration from 'effect/Duration'
+import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Fn from 'effect/Function'
 import * as Logger from 'effect/Logger'
@@ -6,6 +6,7 @@ import * as Match from 'effect/Match'
 import * as Metric from 'effect/Metric'
 import * as Rec from 'effect/Record'
 import * as References from 'effect/References'
+import { scrubCauseToErrorTag } from './DefectReporter.ts'
 import { sanitizeTelemetryRecord, sanitizeTelemetryValue } from './Redaction.ts'
 
 const sanitizeOptionalAttributes = (
@@ -44,7 +45,7 @@ export const withObservedSpan: {
 
 /**
  * Wraps an Effect with a redacted OTel span and records elapsed duration into
- * the supplied Effect `Metric.Histogram`.
+ * the supplied Effect `Metric.Histogram` on BOTH success and failure.
  */
 export const withTimedObservedSpan: {
   (
@@ -66,11 +67,15 @@ export const withTimedObservedSpan: {
     histogram: Metric.Histogram<number>,
     attributes?: Readonly<Record<string, unknown>>,
   ): Effect.Effect<A, E, R> =>
-    Effect.timed(effect).pipe(
-      Effect.tap(([duration]) =>
-        Metric.update(histogram, Duration.toMillis(duration)),
+    Effect.flatMap(Clock.currentTimeMillis, (startedAtMs) =>
+      effect.pipe(
+        Effect.ensuring(
+          Effect.flatMap(Clock.currentTimeMillis, (endedAtMs) =>
+            Metric.update(histogram, Math.max(0, endedAtMs - startedAtMs)),
+          ),
+        ),
       ),
-      Effect.map(([, value]) => value),
+    ).pipe(
       Effect.withSpan(name, {
         attributes: sanitizeOptionalAttributes(attributes),
       }),
@@ -79,8 +84,17 @@ export const withTimedObservedSpan: {
 
 /**
  * Structured JSON logger layer that runs every log message and annotation
- * through the normative Redaction Firewall before serialization.
+ * through the normative Redaction Firewall before serialization. Core fields
+ * (`timestamp`, `level`, `message`, `causeTag`) cannot be overwritten by
+ * caller-supplied log annotations.
  */
+const RESERVED_LOG_FIELDS: ReadonlySet<string> = new Set([
+  'timestamp',
+  'level',
+  'message',
+  'causeTag',
+])
+
 export const makeRedactedLogger = (
   sink: (entry: Readonly<Record<string, unknown>>) => void,
 ): Logger.Logger<unknown, void> =>
@@ -90,13 +104,18 @@ export const makeRedactedLogger = (
       References.CurrentLogAnnotations,
     )
     for (const [key, value] of Rec.toEntries(currentAnnotations)) {
-      annotations[key] = value
+      if (!RESERVED_LOG_FIELDS.has(key)) {
+        annotations[key] = value
+      }
     }
-    const sanitized = sanitizeTelemetryRecord({
+    const base: Record<string, unknown> = {
+      ...annotations,
       timestamp: options.date.toISOString(),
       level: options.logLevel,
       message: sanitizeTelemetryValue(options.message),
-      ...annotations,
-    })
-    sink(sanitized)
+    }
+    if (options.cause.reasons.length > 0) {
+      base.causeTag = scrubCauseToErrorTag(options.cause)
+    }
+    sink(sanitizeTelemetryRecord(base))
   })

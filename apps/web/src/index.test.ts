@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
 import * as Schema from 'effect/Schema'
 import { Html, HtmlServer } from 'effect/ui/html'
 import { runEffectScenario } from '@patchplane/testing'
@@ -7,6 +8,7 @@ import {
   isSafeInboxUrl,
   makeInboxSecurityHeaders,
   renderPhase0InboxStatus,
+  sanitizeHostileText,
 } from './index.ts'
 
 const HostLabel = Schema.String.check(Schema.isPattern(/^[a-z0-9-]{2,16}$/))
@@ -14,7 +16,7 @@ const PathSegment = Schema.String.check(
   Schema.isPattern(/^[a-zA-Z0-9_-]{1,20}$/),
 )
 const NonceToken = Schema.String.check(
-  Schema.isPattern(/^[a-zA-Z0-9+/=]{8,32}$/),
+  Schema.isPattern(/^[a-zA-Z0-9+/=_-]{8,32}$/),
 )
 const UnsafeScheme = Schema.Literals([
   'javascript:',
@@ -25,7 +27,7 @@ const UnsafeScheme = Schema.Literals([
 
 describe('Phase 0 Pure effect/ui Web Decision Inbox Properties & Scenarios (zero React / Foldkit)', () => {
   it.prop(
-    'isSafeInboxUrl accepts all https: and safe root-relative paths and rejects javascript:, data:, http:, and protocol-relative URLs',
+    'isSafeInboxUrl accepts all https: and safe root-relative paths and rejects hostile URLs (backslashes, control chars, credentials, malformed hosts, unsafe schemes)',
     {
       host: HostLabel,
       segment: PathSegment,
@@ -40,26 +42,57 @@ describe('Phase 0 Pure effect/ui Web Decision Inbox Properties & Scenarios (zero
       expect(isSafeInboxUrl(`${unsafeScheme}//${host}/${segment}`)).toBe(false)
       expect(isSafeInboxUrl(`${unsafeScheme}${segment}`)).toBe(false)
       expect(isSafeInboxUrl(`//${host}.example.com/${segment}`)).toBe(false)
+      expect(isSafeInboxUrl(`/\\${host}.example.com/${segment}`)).toBe(false)
+      expect(isSafeInboxUrl(`/\t/${host}.example.com/${segment}`)).toBe(false)
+      expect(isSafeInboxUrl(`https://user:pass@${host}.example.com/`)).toBe(
+        false,
+      )
+      expect(isSafeInboxUrl('https://:')).toBe(false)
       expect(isSafeInboxUrl('   ')).toBe(false)
     },
   )
 
   it.prop(
-    'makeInboxSecurityHeaders binds every generated CSP nonce and enforces frame-ancestors none, Permissions-Policy tools=(), and nosniff',
+    'makeInboxSecurityHeaders binds valid CSP nonces and rejects directive-injection or CRLF nonces',
     {
       nonce: NonceToken,
     },
     ({ nonce }) => {
-      const headers = makeInboxSecurityHeaders(nonce)
-      expect(headers['Content-Security-Policy']).toContain(
-        `script-src 'self' 'nonce-${nonce}'`,
+      const ok = makeInboxSecurityHeaders(nonce)
+      expect(Result.isSuccess(ok)).toBe(true)
+      if (Result.isSuccess(ok)) {
+        expect(ok.success['Content-Security-Policy']).toContain(
+          `script-src 'self' 'nonce-${nonce}'`,
+        )
+        expect(ok.success['Content-Security-Policy']).toContain(
+          "frame-ancestors 'none'",
+        )
+        expect(ok.success['Content-Security-Policy']).toContain(
+          "object-src 'none'",
+        )
+        expect(ok.success['Permissions-Policy']).toBe('tools=()')
+        expect(ok.success['X-Content-Type-Options']).toBe('nosniff')
+      }
+
+      const injected = makeInboxSecurityHeaders(
+        `${nonce}' 'unsafe-inline'; evil=1`,
       )
-      expect(headers['Content-Security-Policy']).toContain(
-        "frame-ancestors 'none'",
-      )
-      expect(headers['Content-Security-Policy']).toContain("object-src 'none'")
-      expect(headers['Permissions-Policy']).toBe('tools=()')
-      expect(headers['X-Content-Type-Options']).toBe('nosniff')
+      expect(Result.isFailure(injected)).toBe(true)
+      const crlf = makeInboxSecurityHeaders(`${nonce}\r\nX-Injected: 1`)
+      expect(Result.isFailure(crlf)).toBe(true)
+    },
+  )
+
+  it.prop(
+    'sanitizeHostileText strips Unicode bidirectional overrides and ANSI escape sequences while preserving safe text',
+    {
+      prefix: PathSegment,
+      suffix: PathSegment,
+    },
+    ({ prefix, suffix }) => {
+      const hostile = `\u202E\u001B[31m${prefix}\u2066${suffix}\u001B[0m\u202C`
+      const clean = sanitizeHostileText(hostile)
+      expect(clean).toBe(`${prefix}${suffix}`)
     },
   )
 
@@ -84,11 +117,11 @@ describe('Phase 0 Pure effect/ui Web Decision Inbox Properties & Scenarios (zero
                     health: {
                       status: 'ok',
                       service: '@patchplane/web',
-                      version: '2.0.0-phase0',
+                      version: '2.0.0-phase1',
                     },
                   }),
               })
-              return { StatusComponent, nonce: 'req-nonce-phase0' }
+              return { StatusComponent, nonce: 'req-nonce-phase1' }
             }),
           )
 
