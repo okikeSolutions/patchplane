@@ -30,6 +30,7 @@
         "ignoreEffectErrorsInTscExitCode": false,
         "allowedUnstableApis": [
           "effect/ai",
+          "effect/cli",
           "effect/cluster",
           "effect/crypto",
           "effect/encoding",
@@ -41,12 +42,15 @@
           "effect/persistence",
           "effect/process",
           "effect/sql",
+          "effect/Stdio",
+          "effect/Terminal",
           "effect/workflow",
           "@effect/platform-browser",
           "@effect/platform-bun",
           "@effect/platform-node-shared",
           "@effect/sql-pg",
           "@effect/vitest",
+          "@patchplane/cli",
           "@patchplane/observability",
           "patchplane-monorepo/tests/architecture/architecture-files"
         ],

@@ -1,12 +1,16 @@
 {
   "name": "@patchplane/cli",
-  "version": "0.0.1",
+  "version": "2.0.0-phase0",
   "private": true,
+  "bin": {
+    "patchplane": "./src/bin.ts"
+  },
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@effect/platform-bun": "4.2.1",
     "@patchplane/contracts": "workspace:*",
     "@patchplane/domain": "workspace:*",
     "@patchplane/observability": "workspace:*",
