@@ -1,6 +1,6 @@
 import * as Match from 'effect/Match'
 import * as Schema from 'effect/Schema'
-import type { OrganizationId } from '@patchplane/domain'
+import type { OrganizationId } from '@patchplane/domain/ids'
 
 /**
  * Normative Cloudflare Hyperdrive & Neon security defaults (ADR 0011 / S-13 / S-21).

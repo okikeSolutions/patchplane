@@ -4,7 +4,7 @@ import {
   ChangeRequestKey,
   InterfaceSurface,
   OrganizationId,
-} from '@patchplane/domain'
+} from '@patchplane/domain/ids'
 
 /**
  * Reference-only command envelope passed to `ChangeRequestEntity` (ADR 0011 / S-06).

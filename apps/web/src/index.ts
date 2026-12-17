@@ -1,9 +1,9 @@
 import * as Arr from 'effect/Array'
 import * as Str from 'effect/String'
 import { Html } from 'effect/ui/html'
-import type { HealthCheckResponse } from '@patchplane/contracts'
-import type { InterfaceSurface } from '@patchplane/domain'
-import { sanitizeTelemetryString } from '@patchplane/observability'
+import type { HealthCheckResponse } from '@patchplane/contracts/schemas'
+import type { InterfaceSurface } from '@patchplane/domain/ids'
+import { sanitizeTelemetryString } from '@patchplane/observability/Redaction'
 
 export const WEB_INBOX_SURFACE: InterfaceSurface = 'web_inbox'
 

@@ -1,6 +1,6 @@
 import * as Effect from 'effect/Effect'
 import * as Metric from 'effect/Metric'
-import type { AttemptOutcome, InterfaceSurface } from '@patchplane/domain'
+import type { AttemptOutcome, InterfaceSurface } from '@patchplane/domain/ids'
 
 const DURATION_MS_BOUNDARIES: ReadonlyArray<number> = [
   10, 50, 100, 250, 500, 1_000, 2_500, 5_000, 15_000, 30_000, 60_000, 300_000,

@@ -41,6 +41,7 @@
           "effect/PlatformError",
           "effect/persistence",
           "effect/process",
+          "effect/rpc",
           "effect/sql",
           "effect/Stdio",
           "effect/Terminal",
@@ -51,7 +52,10 @@
           "@effect/sql-pg",
           "@effect/vitest",
           "@patchplane/cli",
+          "@patchplane/contracts",
+          "@patchplane/core",
           "@patchplane/observability",
+          "@patchplane/plugins",
           "patchplane-monorepo/tests/architecture/architecture-files"
         ],
         "allowedExperimentalApis": [

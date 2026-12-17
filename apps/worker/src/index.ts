@@ -1,34 +1,45 @@
-import type { HealthCheckResponse } from '@patchplane/contracts'
-import { describeCommandRef } from '@patchplane/core'
-import type { ChangeRequestCommandRef } from '@patchplane/contracts'
-import type { OrganizationId } from '@patchplane/domain'
-import { AnalyticsService, withObservedSpan } from '@patchplane/observability'
-import { PLUGIN_BOUNDARY_VERSION } from '@patchplane/plugins'
 import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
+import type { HealthCheckResponse } from '@patchplane/contracts/schemas'
+import { ChangeRequestEntityLive } from '@patchplane/core/entities/ChangeRequestEntityLive'
+import { OrganizationInboxEntityLive } from '@patchplane/core/entities/OrganizationInboxEntityLive'
+import {
+  AuthorityServiceLive,
+  DefaultAuthorityPolicyConfigLayer,
+} from '@patchplane/core/services/AuthorityService'
+import { AnalyticsService } from '@patchplane/observability/AnalyticsService'
+import { withObservedSpan } from '@patchplane/observability/Observability'
+import { AuthorityStorePgLive } from '@patchplane/plugins/postgres/authority-store-pg'
+
+export const WORKER_VERSION = '2.0.0-phase1'
 
 /**
- * Phase-0 Cloudflare Workers Paid (`AlchemyCloudflareCluster`) boundary seam.
- * Uses request-scoped `AnalyticsService` flushed via `ctx.waitUntil`.
+ * Composable Phase-1 Effect Cluster control-plane entity layer for Cloudflare
+ * Workers Paid (`AlchemyCloudflareCluster`) and self-hosted Postgres runners.
+ * Requires `Sharding`, `SqlClient`, and `SecureRandom` from the host runtime.
+ *
+ * @stability unstable
  */
+export const ControlPlaneEntitiesLayer = Layer.mergeAll(
+  ChangeRequestEntityLive,
+  OrganizationInboxEntityLive,
+).pipe(
+  Layer.provide(AuthorityServiceLive),
+  Layer.provide(DefaultAuthorityPolicyConfigLayer),
+  Layer.provide(AuthorityStorePgLive),
+)
+
 export const workerHealthCheck = Effect.fn('Worker.healthCheck')(function* () {
+  const analytics = yield* AnalyticsService
   const response: HealthCheckResponse = {
     status: 'ok',
     service: '@patchplane/worker',
-    version: PLUGIN_BOUNDARY_VERSION,
+    version: WORKER_VERSION,
   }
+  yield* analytics.record('worker.health_checked', {
+    service: response.service,
+  })
   return yield* Effect.succeed(response).pipe(
     withObservedSpan('Worker.healthCheck.respond'),
   )
 })
-
-export const traceWorkerCommandRef = Effect.fn('Worker.traceCommandRef')(
-  function* (ref: ChangeRequestCommandRef, organizationId: OrganizationId) {
-    const analytics = yield* AnalyticsService
-    const summary = yield* describeCommandRef(ref)
-    yield* analytics.record('worker.command_ref.traced', {
-      organizationId,
-      surface: ref.surface,
-    })
-    return summary
-  },
-)

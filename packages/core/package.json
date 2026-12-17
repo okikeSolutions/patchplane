@@ -1,10 +1,14 @@
 {
   "name": "@patchplane/core",
-  "version": "0.0.1",
+  "version": "2.0.0-phase1",
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    "./ports/AuthorityStore": "./src/ports/AuthorityStore.ts",
+    "./services/AuthorityService": "./src/services/AuthorityService.ts",
+    "./entities/ChangeRequestEntityLive": "./src/entities/ChangeRequestEntityLive.ts",
+    "./entities/OrganizationInboxEntityLive": "./src/entities/OrganizationInboxEntityLive.ts",
+    "./testing/InMemoryAuthorityStore": "./src/testing/InMemoryAuthorityStore.ts"
   },
   "dependencies": {
     "@patchplane/contracts": "workspace:*",

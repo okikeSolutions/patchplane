@@ -1,4 +1,6 @@
+import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
+import * as Str from 'effect/String'
 
 const NON_EMPTY_SEGMENT = /^[^:\s]+$/
 
@@ -26,6 +28,21 @@ export const PullRequestNumber = Schema.Finite.pipe(
 )
 export type PullRequestNumber = typeof PullRequestNumber.Type
 
+export const UserId = Schema.NonEmptyString.pipe(Schema.brand('UserId'))
+export type UserId = typeof UserId.Type
+
+export const GitHubUserId = Schema.Finite.pipe(
+  Schema.check(Schema.isInt(), Schema.isGreaterThan(0)),
+  Schema.brand('GitHubUserId'),
+)
+export type GitHubUserId = typeof GitHubUserId.Type
+
+export const CommandId = Schema.NonEmptyString.pipe(Schema.brand('CommandId'))
+export type CommandId = typeof CommandId.Type
+
+export const DecisionId = Schema.NonEmptyString.pipe(Schema.brand('DecisionId'))
+export type DecisionId = typeof DecisionId.Type
+
 export const AttemptId = Schema.NonEmptyString.pipe(Schema.brand('AttemptId'))
 export type AttemptId = typeof AttemptId.Type
 
@@ -33,6 +50,25 @@ export const AuthorizationReceiptId = Schema.NonEmptyString.pipe(
   Schema.brand('AuthorizationReceiptId'),
 )
 export type AuthorizationReceiptId = typeof AuthorizationReceiptId.Type
+
+export const WebAuthnChallengeId = Schema.NonEmptyString.pipe(
+  Schema.brand('WebAuthnChallengeId'),
+)
+export type WebAuthnChallengeId = typeof WebAuthnChallengeId.Type
+
+export const WebAuthnCredentialId = Schema.NonEmptyString.pipe(
+  Schema.brand('WebAuthnCredentialId'),
+)
+export type WebAuthnCredentialId = typeof WebAuthnCredentialId.Type
+
+export const McpGrantId = Schema.NonEmptyString.pipe(Schema.brand('McpGrantId'))
+export type McpGrantId = typeof McpGrantId.Type
+
+export const CommitSha = Schema.String.pipe(
+  Schema.check(Schema.isPattern(/^[a-f0-9]{40}$/)),
+  Schema.brand('CommitSha'),
+)
+export type CommitSha = typeof CommitSha.Type
 
 export const Sha256Hex = Schema.String.pipe(
   Schema.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
@@ -50,15 +86,58 @@ export const ChangeRequestKey = Schema.String.pipe(
 )
 export type ChangeRequestKey = typeof ChangeRequestKey.Type
 
-export const makeChangeRequestKey = (parts: {
+export interface ChangeRequestKeyParts {
   readonly organizationId: OrganizationId
   readonly installationId: InstallationId
   readonly repositoryNodeId: RepositoryNodeId
   readonly pullRequestNumber: PullRequestNumber
-}): ChangeRequestKey =>
+}
+
+export const makeChangeRequestKey = (
+  parts: ChangeRequestKeyParts,
+): ChangeRequestKey =>
   ChangeRequestKey.make(
     `${parts.organizationId}:${parts.installationId}:${parts.repositoryNodeId}:${parts.pullRequestNumber}`,
   )
+
+const decodeChangeRequestKeyOption =
+  Schema.decodeUnknownOption(ChangeRequestKey)
+const decodeOrgIdOption = Schema.decodeUnknownOption(OrganizationId)
+const decodeInstallIdOption = Schema.decodeUnknownOption(InstallationId)
+const decodeRepoNodeIdOption = Schema.decodeUnknownOption(RepositoryNodeId)
+const decodePrNumberOption = Schema.decodeUnknownOption(PullRequestNumber)
+
+export const parseChangeRequestKey = (
+  raw: string,
+): Option.Option<ChangeRequestKeyParts> => {
+  const validKey = decodeChangeRequestKeyOption(raw)
+  if (Option.isNone(validKey)) {
+    return Option.none()
+  }
+  const parts = Str.split(':')(validKey.value)
+  if (parts.length !== 4) {
+    return Option.none()
+  }
+  const [orgRaw, installRaw, repoRaw, prRaw] = parts
+  const organizationId = decodeOrgIdOption(orgRaw)
+  const installationId = decodeInstallIdOption(installRaw)
+  const repositoryNodeId = decodeRepoNodeIdOption(repoRaw)
+  const pullRequestNumber = decodePrNumberOption(Number(prRaw))
+  if (
+    Option.isNone(organizationId) ||
+    Option.isNone(installationId) ||
+    Option.isNone(repositoryNodeId) ||
+    Option.isNone(pullRequestNumber)
+  ) {
+    return Option.none()
+  }
+  return Option.some({
+    organizationId: organizationId.value,
+    installationId: installationId.value,
+    repositoryNodeId: repositoryNodeId.value,
+    pullRequestNumber: pullRequestNumber.value,
+  })
+}
 
 export const InterfaceSurface = Schema.Literals([
   'web_inbox',

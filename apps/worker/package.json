@@ -1,6 +1,6 @@
 {
   "name": "@patchplane/worker",
-  "version": "0.0.1",
+  "version": "2.0.0-phase1",
   "private": true,
   "type": "module",
   "exports": {
@@ -9,7 +9,6 @@
   "dependencies": {
     "@patchplane/contracts": "workspace:*",
     "@patchplane/core": "workspace:*",
-    "@patchplane/domain": "workspace:*",
     "@patchplane/observability": "workspace:*",
     "@patchplane/plugins": "workspace:*",
     "effect": "4.2.1"
