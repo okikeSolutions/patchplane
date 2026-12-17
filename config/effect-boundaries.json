@@ -1,4 +1,12 @@
 {
   "version": 2,
-  "exceptions": []
+  "exceptions": [
+    {
+      "id": "simplewebauthn-server-promises",
+      "file": "packages/plugins/src/webauthn/simplewebauthn-verifier.ts",
+      "symbol": "SimpleWebAuthnVerifierLive",
+      "kind": "try-promise",
+      "expectedCount": 4
+    }
+  ]
 }

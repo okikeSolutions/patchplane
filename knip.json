@@ -3,6 +3,9 @@
   "workspaces": {
     ".": {
       "ignoreDependencies": ["@effect/language-service", "oxlint"]
+    },
+    "apps/infra": {
+      "entry": ["alchemy.run.ts"]
     }
   },
   "ignore": ["tests/fixtures/**"]

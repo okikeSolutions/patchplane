@@ -1,6 +1,8 @@
 import { describe, expect, layer } from '@effect/vitest'
 import * as Arr from 'effect/Array'
+import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
 import * as Predicate from 'effect/Predicate'
 import * as Rec from 'effect/Record'
 import * as Schema from 'effect/Schema'
@@ -41,6 +43,7 @@ const FORBIDDEN_CORE_IMPORT_PREFIXES: ReadonlyArray<string> = [
   '@effect/platform-bun',
   '@effect/sql-pg',
   '@distilled.cloud/',
+  '@simplewebauthn/',
   '@workos-inc/',
   '@octokit/',
   'pg',
@@ -208,25 +211,57 @@ const matchesPrefix = (spec: string, prefix: string): boolean =>
   Str.startsWith(`${prefix}/`)(spec) ||
   (Str.endsWith('/')(prefix) && Str.startsWith(prefix)(spec))
 
+interface ParsedWorkspaceFile {
+  readonly file: string
+  readonly source: string
+  readonly imports: ReadonlyArray<string>
+}
+
+class WorkspaceSnapshot extends Context.Service<
+  WorkspaceSnapshot,
+  ReadonlyArray<ParsedWorkspaceFile>
+>()(
+  'patchplane-monorepo/tests/architecture/architecture-boundaries.test/WorkspaceSnapshot',
+) {}
+
+const ArchitectureTestLayer = Layer.effect(
+  WorkspaceSnapshot,
+  listWorkspaceSourceFiles.pipe(
+    Effect.flatMap((files) =>
+      Effect.forEach(
+        files,
+        (file) =>
+          readRepoFile(file).pipe(
+            Effect.map((source) => ({
+              file,
+              source,
+              imports: extractImports(file, source),
+            })),
+          ),
+        { concurrency: 'unbounded' },
+      ),
+    ),
+  ),
+).pipe(Layer.provideMerge(ArchitecturePlatformLayer))
+
 describe('Phase 0 Mechanical Architecture & Security Scenarios', () => {
-  layer(ArchitecturePlatformLayer)((it) => {
+  layer(ArchitectureTestLayer)((it) => {
     it.effect(
       'Given all workspace TypeScript source files, When AST static and dynamic imports are scanned, Then zero files import banned legacy or unsafe packages (React, Foldkit, Convex, Pi, @alchemy.run/ai, PoolWorker)',
       () =>
         runEffectScenario(({ given, when, then }) =>
           Effect.gen(function* () {
             const files = yield* given(
-              'the complete list of workspace source files under packages/ and apps/',
-              listWorkspaceSourceFiles,
+              'the parsed snapshot of workspace source files under packages/ and apps/',
+              WorkspaceSnapshot,
             )
 
             const violations = yield* when(
-              'every file is parsed with oxc-parser and checked against forbidden global import prefixes',
-              Effect.gen(function* () {
+              'every file is checked against forbidden global import prefixes',
+              Effect.sync(() => {
                 const found: Array<string> = []
-                for (const file of files) {
-                  const source = yield* readRepoFile(file)
-                  for (const spec of extractImports(file, source)) {
+                for (const { file, imports } of files) {
+                  for (const spec of imports) {
                     for (const banned of FORBIDDEN_GLOBAL_IMPORT_PREFIXES) {
                       if (matchesPrefix(spec, banned)) {
                         found.push(`${file} -> ${spec}`)
@@ -255,18 +290,15 @@ describe('Phase 0 Mechanical Architecture & Security Scenarios', () => {
         runEffectScenario(({ given, when, then }) =>
           Effect.gen(function* () {
             const allFiles = yield* given(
-              'all workspace source files under packages/ and apps/',
-              listWorkspaceSourceFiles,
+              'all parsed workspace source files under packages/ and apps/',
+              WorkspaceSnapshot,
             )
 
             const violations = yield* when(
               'every file import is checked against core vendor isolation, intra-layer dependency direction, and apps/web isolation',
-              Effect.gen(function* () {
+              Effect.sync(() => {
                 const found: Array<string> = []
-                for (const file of allFiles) {
-                  const source = yield* readRepoFile(file)
-                  const imports = extractImports(file, source)
-
+                for (const { file, imports } of allFiles) {
                   const isCoreLayer =
                     Str.startsWith('packages/domain/')(file) ||
                     Str.startsWith('packages/contracts/')(file) ||
@@ -351,11 +383,11 @@ describe('Phase 0 Mechanical Architecture & Security Scenarios', () => {
           Effect.gen(function* () {
             const webFiles = yield* given(
               'all production source files under apps/web/src/',
-              listWorkspaceSourceFiles.pipe(
+              WorkspaceSnapshot.pipe(
                 Effect.map((allFiles) =>
                   Arr.filter(
                     allFiles,
-                    (file) =>
+                    ({ file }) =>
                       Str.startsWith('apps/web/src/')(file) &&
                       isProductionSourceFile(file),
                   ),
@@ -365,10 +397,9 @@ describe('Phase 0 Mechanical Architecture & Security Scenarios', () => {
 
             const sinkViolations = yield* when(
               'production web views are parsed with oxc-parser and checked for unsafe .style(), .attrs(), and .attr(style/srcdoc/on*) calls',
-              Effect.gen(function* () {
+              Effect.sync(() => {
                 const found: Array<string> = []
-                for (const file of webFiles) {
-                  const source = yield* readRepoFile(file)
+                for (const { file, source } of webFiles) {
                   for (const violation of scanWebAstForUnsafeSinks(
                     file,
                     source,
@@ -392,7 +423,7 @@ describe('Phase 0 Mechanical Architecture & Security Scenarios', () => {
     )
 
     it.effect(
-      'Given the Phase-0 infra security policies and Effect boundary registry, When decoded and evaluated against S-01, S-09, and S-13 invariants, Then Hyperdrive no-cache/TLS/RLS, disabled workers.dev, separate eTLD+1 artifact origin, and zero Promise exceptions hold',
+      'Given the Phase-0 infra security policies and Effect boundary registry, When decoded and evaluated against S-01, S-09, and S-13 invariants, Then Hyperdrive no-cache/TLS/RLS, disabled workers.dev, separate eTLD+1 artifact origin, and exact registered Promise exceptions hold',
       () =>
         runEffectScenario(({ given, when, then }) =>
           Effect.gen(function* () {
@@ -414,7 +445,7 @@ describe('Phase 0 Mechanical Architecture & Security Scenarios', () => {
             )
 
             yield* then(
-              'every normative infra default and zero-exception boundary contract holds',
+              'every normative infra default and registered boundary exception contract holds',
               Effect.sync(() => {
                 expect(inputs.hyperdrive.caching.disabled).toBe(true)
                 expect(inputs.hyperdrive.sslmode).toBe('verify-full')
@@ -438,7 +469,15 @@ describe('Phase 0 Mechanical Architecture & Security Scenarios', () => {
                   "sandbox; default-src 'none'",
                 )
                 expect(decodedRegistry.version).toBe(2)
-                expect(decodedRegistry.exceptions).toEqual([])
+                expect(decodedRegistry.exceptions).toEqual([
+                  {
+                    id: 'simplewebauthn-server-promises',
+                    file: 'packages/plugins/src/webauthn/simplewebauthn-verifier.ts',
+                    symbol: 'SimpleWebAuthnVerifierLive',
+                    kind: 'try-promise',
+                    expectedCount: 4,
+                  },
+                ])
               }),
             )
           }),
@@ -547,7 +586,9 @@ describe('Phase 0 Mechanical Architecture & Security Scenarios', () => {
                   clusterContracts: readRepoFile(
                     'packages/contracts/src/cluster.ts',
                   ),
-                  allFiles: listWorkspaceSourceFiles,
+                  allFiles: WorkspaceSnapshot.pipe(
+                    Effect.map((entries) => Arr.map(entries, (e) => e.file)),
+                  ),
                 },
                 { concurrency: 2 },
               ),

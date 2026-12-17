@@ -5,9 +5,13 @@ import type { HealthCheckResponse } from '@patchplane/contracts/schemas'
 import { ChangeRequestEntityLive } from '@patchplane/core/entities/ChangeRequestEntityLive'
 import { OrganizationInboxEntityLive } from '@patchplane/core/entities/OrganizationInboxEntityLive'
 import { AuthorityServiceLive } from '@patchplane/core/services/AuthorityService'
+import { WebAuthnStepUpServiceLive } from '@patchplane/core/services/WebAuthnStepUpService'
 import { AnalyticsService } from '@patchplane/observability/AnalyticsService'
 import { withObservedSpan } from '@patchplane/observability/Observability'
+import { GitHubForgePluginLive } from '@patchplane/plugins/github/github-forge-plugin'
 import { AuthorityStorePgLive } from '@patchplane/plugins/postgres/authority-store-pg'
+import { SimpleWebAuthnVerifierLive } from '@patchplane/plugins/webauthn/simplewebauthn-verifier'
+import { WorkosAuthPluginLive } from '@patchplane/plugins/workos/workos-auth-plugin'
 
 export const WORKER_VERSION = '2.0.0-phase1'
 
@@ -24,6 +28,24 @@ export const ControlPlaneEntitiesLayer = Layer.mergeAll(
   ChangeRequestEntityLive,
   OrganizationInboxEntityLive,
 ).pipe(Layer.provide(AuthorityServiceLive), Layer.provide(AuthorityStorePgLive))
+
+/**
+ * Complete Phase-1 edge-composed control-plane host layer binding the Effect
+ * Cluster entities, the cryptographic `WebAuthnStepUpServiceLive` (wired to
+ * `SimpleWebAuthnVerifierLive` + `AuthorityStorePgLive`), and the concrete
+ * WorkOS AuthKit and GitHub App webhook/permissions plugins.
+ *
+ * @stability unstable
+ */
+export const ControlPlaneHostLayer = Layer.mergeAll(
+  ControlPlaneEntitiesLayer,
+  WebAuthnStepUpServiceLive.pipe(
+    Layer.provide(SimpleWebAuthnVerifierLive),
+    Layer.provide(AuthorityStorePgLive),
+  ),
+  WorkosAuthPluginLive,
+  GitHubForgePluginLive,
+)
 
 /**
  * Canonical host execution boundary for the control-plane Worker: builds a

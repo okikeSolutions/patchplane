@@ -116,6 +116,7 @@ const CredentialRowSchema = Schema.Struct({
   organization_id: OrganizationId,
   user_id: UserId,
   rp_id: Schema.NonEmptyString,
+  public_key: Schema.Uint8Array,
   sign_count: PgBigIntSignCount,
 })
 
@@ -372,7 +373,7 @@ export const AuthorityStorePgLive = Layer.effect(
       }),
       Result: CredentialRowSchema,
       execute: (req) =>
-        sql`SELECT credential_id, organization_id, user_id, rp_id, sign_count
+        sql`SELECT credential_id, organization_id, user_id, rp_id, public_key, sign_count
             FROM webauthn_credentials
             WHERE organization_id = ${req.organizationId}
               AND user_id = ${req.userId}
@@ -621,11 +622,81 @@ export const AuthorityStorePgLive = Layer.effect(
                 organizationId: row.organization_id,
                 userId: row.user_id,
                 rpId: row.rp_id,
+                publicKey: row.public_key,
                 signCount: row.sign_count,
               })),
             ),
           ),
         }).pipe(mapStorageError('AuthorityStorePg.getWebAuthnCredential')),
+
+      registerWebAuthnCredential: ({ credential, createdAtMs }) =>
+        withTenantTransaction({
+          sql,
+          organizationId: credential.organizationId,
+          effect: sql`
+            INSERT INTO webauthn_credentials (
+              organization_id,
+              user_id,
+              credential_id,
+              rp_id,
+              public_key,
+              sign_count,
+              created_at_ms
+            )
+            VALUES (
+              ${credential.organizationId},
+              ${credential.userId},
+              ${credential.credentialId},
+              ${credential.rpId},
+              ${credential.publicKey},
+              ${credential.signCount}::bigint,
+              ${createdAtMs}::bigint
+            )
+            ON CONFLICT (organization_id, user_id, credential_id) DO NOTHING
+          `.pipe(Effect.asVoid),
+        }).pipe(mapStorageError('AuthorityStorePg.registerWebAuthnCredential')),
+
+      recordVerifiedWebAuthnProof: ({ organizationId, proof }) =>
+        withTenantTransaction({
+          sql,
+          organizationId,
+          effect: sql`
+            UPDATE webauthn_challenges
+            SET proof_credential_id = ${proof.credentialId},
+                proof_rp_id = ${proof.rpId},
+                proof_user_verified = ${proof.userVerified},
+                proof_sign_count = ${proof.signCount}::bigint,
+                proof_presented_digest = ${proof.presentedDigest}
+            WHERE organization_id = ${organizationId}
+              AND challenge_id = ${proof.challengeId}
+              AND consumed_at_ms IS NULL
+              AND proof_credential_id IS NULL
+            RETURNING challenge_id
+          `.pipe(
+            Effect.mapError((err) =>
+              StoragePersistenceError.make({
+                operation: 'AuthorityStorePg.recordVerifiedWebAuthnProof',
+                errorTag: err._tag,
+              }),
+            ),
+            Effect.flatMap((rows) => {
+              if (rows.length === 0) {
+                return AuthorizationDeniedError.make({
+                  reason: 'challenge_invalid_or_expired',
+                  surface: 'web_inbox',
+                })
+              }
+              return Effect.void
+            }),
+          ),
+        }).pipe(
+          Effect.catchTag('SqlError', (err) =>
+            StoragePersistenceError.make({
+              operation: 'AuthorityStorePg.recordVerifiedWebAuthnProof',
+              errorTag: err._tag,
+            }),
+          ),
+        ),
 
       getMcpGrant: (input) =>
         withTenantTransaction({

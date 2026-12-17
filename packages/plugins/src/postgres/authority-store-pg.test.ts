@@ -167,6 +167,7 @@ describe('AuthorityStorePgLive PostgreSQL Wire & Locking Scenarios', () => {
                   organization_id: ORG_ID,
                   user_id: USER_ID,
                   rp_id: 'inbox.patchplane.dev',
+                  public_key: new Uint8Array([0xa5, 0x01, 0x02]),
                   sign_count: String(signCount),
                 },
               ]

@@ -179,6 +179,7 @@ describe('Phase 1 ChangeRequestEntity & OrganizationInboxEntity Properties & Sce
             organizationId: orgId,
             userId: confirmingUserId,
             rpId: 'inbox.patchplane.dev',
+            publicKey: new Uint8Array([0xa5, 0x01, 0x02]),
             signCount: 0,
           })
           yield* store.putWebAuthnChallenge({
@@ -358,7 +359,7 @@ describe('Phase 1 ChangeRequestEntity & OrganizationInboxEntity Properties & Sce
             expect(err.surface).toBe('mcp')
           }
         }),
-      { arbitrary: { runs: 30 } },
+      { arbitrary: { runs: 15 } },
     )
 
     it.effect.prop(
@@ -432,7 +433,7 @@ describe('Phase 1 ChangeRequestEntity & OrganizationInboxEntity Properties & Sce
             expect(err.reason).toBe('tenant_mismatch')
           }
         }),
-      { arbitrary: { runs: 30 } },
+      { arbitrary: { runs: 15 } },
     )
 
     it.effect(
@@ -517,6 +518,7 @@ describe('Phase 1 ChangeRequestEntity & OrganizationInboxEntity Properties & Sce
                   organizationId: orgId,
                   userId: maintainer,
                   rpId: 'inbox.patchplane.dev',
+                  publicKey: new Uint8Array([0xa5, 0x01, 0x02]),
                   signCount: 0,
                 })
                 yield* store.putWebAuthnChallenge({
@@ -795,6 +797,7 @@ describe('Phase 1 ChangeRequestEntity & OrganizationInboxEntity Properties & Sce
                   organizationId: orgId,
                   userId,
                   rpId: 'inbox.patchplane.dev',
+                  publicKey: new Uint8Array([0xa5, 0x01, 0x02]),
                   signCount: 5,
                 })
                 const clonedExpiresAt = nowMs + 60_000

@@ -2,6 +2,11 @@ import { defineConfig } from 'vitest/config'
 
 export default defineConfig({
   test: {
+    pool: 'threads',
+    isolate: false,
+    maxWorkers: 5,
+    injectCjsGlobals: false,
+    disableConsoleIntercept: true,
     projects: [
       {
         test: {
@@ -15,6 +20,13 @@ export default defineConfig({
           name: 'architecture',
           environment: 'node',
           include: ['tests/architecture/**/*.test.ts'],
+        },
+      },
+      {
+        test: {
+          name: 'integration',
+          environment: 'node',
+          include: ['tests/integration/**/*.test.ts'],
         },
       },
     ],

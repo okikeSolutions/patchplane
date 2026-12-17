@@ -180,6 +180,51 @@ export const makeInMemoryAuthorityStore = Effect.gen(function* () {
         ),
       ),
 
+    registerWebAuthnCredential: ({ credential }) =>
+      Ref.update(stateRef, (state) => {
+        const key = credKey(
+          credential.organizationId,
+          credential.userId,
+          credential.credentialId,
+        )
+        if (state.credentials.has(key)) {
+          return state
+        }
+        const next = new Map(state.credentials)
+        next.set(key, credential)
+        return { ...state, credentials: next }
+      }),
+
+    recordVerifiedWebAuthnProof: ({ organizationId, proof }) =>
+      Ref.modify(
+        stateRef,
+        (
+          state,
+        ): readonly [
+          Effect.Effect<void, AuthorizationDeniedError>,
+          InMemoryStoreState,
+        ] => {
+          const key = tenantKey(organizationId, proof.challengeId)
+          const challenge = state.challenges.get(key)
+          if (
+            challenge === undefined ||
+            challenge.consumedAtMs !== undefined ||
+            state.proofs.has(key)
+          ) {
+            return [
+              AuthorizationDeniedError.make({
+                reason: 'challenge_invalid_or_expired',
+                surface: 'web_inbox',
+              }),
+              state,
+            ]
+          }
+          const nextProofs = new Map(state.proofs)
+          nextProofs.set(key, proof)
+          return [Effect.void, { ...state, proofs: nextProofs }]
+        },
+      ).pipe(Effect.flatten),
+
     getMcpGrant: ({ organizationId, grantId }) =>
       Ref.get(stateRef).pipe(
         Effect.map((state) =>
