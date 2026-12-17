@@ -1,6 +1,6 @@
 # Use Foldkit with React Islands and enforce Effect-native boundaries
 
-Status: accepted, 2026-11-22.
+Status: partially superseded by [ADR 0011](0011-vendor-agnostic-effect-cluster-workflows-effect-ui-and-alchemy-sandboxes.md), 2026-12-17 (Effect-native boundary enforcement remains in force; the Foldkit + React Islands UI choice is superseded by pure `effect/ui`).
 
 ## Context
 
