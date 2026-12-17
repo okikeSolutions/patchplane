@@ -5,14 +5,20 @@ import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as HttpClient from 'effect/http/HttpClient'
 import * as Layer from 'effect/Layer'
+import * as Match from 'effect/Match'
 import * as Option from 'effect/Option'
+import type * as Redacted from 'effect/Redacted'
 import * as Str from 'effect/String'
 import {
   AuthIdentityError,
   AuthIdentityPort,
   type AuthIdentityPortShape,
 } from '@patchplane/core/ports/AuthIdentityPort'
-import { GitHubUserId } from '@patchplane/domain/ids'
+import {
+  GitHubUserId,
+  type OrganizationId,
+  UserId,
+} from '@patchplane/domain/ids'
 import { withObservedSpan } from '@patchplane/observability/Observability'
 
 export interface WorkosAuthConfigShape {
@@ -25,6 +31,61 @@ export class WorkosAuthConfig extends Context.Service<
   WorkosAuthConfig,
   WorkosAuthConfigShape
 >()('@patchplane/plugins/workos/workos-auth-plugin/WorkosAuthConfig') {}
+
+/**
+ * Builds the underlying `@distilled.cloud/workos` credentials layer from a
+ * redacted WorkOS API key so callers at the Worker/test edge do not need a
+ * direct dependency on `@distilled.cloud/workos`.
+ *
+ * @stability unstable
+ */
+export const makeWorkosCredentialsLayer = (input: {
+  readonly apiKey: Redacted.Redacted
+  readonly apiBaseUrl?: string
+}) =>
+  WorkosCredentials.credentials(
+    Match.value(input.apiBaseUrl).pipe(
+      Match.when(undefined, () => ({ apiKey: input.apiKey })),
+      Match.orElse((apiBaseUrl) => ({ apiKey: input.apiKey, apiBaseUrl })),
+    ),
+  )
+
+/**
+ * Lists up to `limit` active member `UserId`s in a WorkOS organization
+ * (used by live integration tests and org-admin diagnostics).
+ *
+ * @stability unstable
+ */
+export const listActiveWorkosOrganizationMemberIds = (input: {
+  readonly organizationId: OrganizationId
+  readonly apiKey: Redacted.Redacted
+  readonly httpClient: HttpClient.HttpClient
+  readonly apiBaseUrl?: string
+  readonly limit?: number
+}): Effect.Effect<ReadonlyArray<UserId>, AuthIdentityError> =>
+  Effect.gen(function* () {
+    const credsServices = yield* Layer.build(makeWorkosCredentialsLayer(input))
+    const creds = Context.get(credsServices, WorkosCredentials.Credentials)
+    const callContext = Context.make(WorkosCredentials.Credentials, creds).pipe(
+      Context.add(HttpClient.HttpClient, input.httpClient),
+    )
+    const response =
+      yield* WorkosApi.ListUserlandUserOrganizationMembershipsController({
+        organization_id: String(input.organizationId),
+        statuses: ['active'],
+        limit: input.limit ?? 5,
+      }).pipe(
+        Effect.provide(callContext),
+        mapWorkosError('WorkosAuth.listActiveOrganizationMemberIds'),
+      )
+    const ids: Array<UserId> = []
+    for (const m of response.data) {
+      if (m.user_id !== undefined) {
+        ids.push(UserId.make(m.user_id))
+      }
+    }
+    return ids
+  }).pipe(Effect.scoped)
 
 const STRICT_POSITIVE_DECIMAL = /^[1-9][0-9]*$/
 const SAFE_STATE_PATTERN = /^[A-Za-z0-9._~-]{16,256}$/

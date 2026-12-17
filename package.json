@@ -20,6 +20,7 @@
     "test:architecture": "vitest run --project architecture",
     "test:integration": "vitest run --project integration",
     "test:integration:neon": "bun scripts/test-pg17-neon.ts",
+    "test:integration:providers": "bun scripts/test-providers-live.ts",
     "infra:plan": "bun --cwd apps/infra alchemy plan --stage dev",
     "audit": "bun audit",
     "verify:fast": "bun run check:toolchain && bun run typecheck && bun run lint && bun run knip && bun run fmt:check && bun run test",

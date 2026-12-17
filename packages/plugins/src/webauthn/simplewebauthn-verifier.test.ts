@@ -112,6 +112,97 @@ const p1363ToDer = (sig: Uint8Array): Uint8Array => {
   return concatBytes(new Uint8Array([0x30, seq.length]), seq)
 }
 
+const concatMany = (
+  chunks: ReadonlyArray<Uint8Array>,
+): Uint8Array<ArrayBuffer> => {
+  let total = 0
+  for (const c of chunks) {
+    total += c.length
+  }
+  const out = new Uint8Array(new ArrayBuffer(total))
+  let offset = 0
+  for (const c of chunks) {
+    out.set(c, offset)
+    offset += c.length
+  }
+  return out
+}
+
+const buildNoneAttestationRegistration = (input: {
+  readonly credentialIdBytes: Uint8Array
+  readonly rpId: string
+  readonly origin: string
+  readonly challengeB64Url: string
+  readonly cosePubKey: Uint8Array
+  readonly signCount: number
+}) =>
+  Effect.gen(function* () {
+    const rpIdHashBuf = yield* Effect.tryPromise({
+      try: () =>
+        crypto.subtle.digest('SHA-256', new TextEncoder().encode(input.rpId)),
+      catch: () => TestCryptoError.make({ operation: 'digest_reg_rp_id' }),
+    })
+    const rpIdHash = new Uint8Array(rpIdHashBuf)
+    const flagsAndCounter = new Uint8Array(5)
+    flagsAndCounter[0] = 0x45 // UP (0x01) | UV (0x04) | AT (0x40)
+    new DataView(flagsAndCounter.buffer).setUint32(1, input.signCount, false)
+    const aaguid = new Uint8Array(16)
+    const credIdLen = new Uint8Array(2)
+    new DataView(credIdLen.buffer).setUint16(
+      0,
+      input.credentialIdBytes.length,
+      false,
+    )
+    const authData = concatMany([
+      rpIdHash,
+      flagsAndCounter,
+      aaguid,
+      credIdLen,
+      input.credentialIdBytes,
+      input.cosePubKey,
+    ])
+    const authDataLenHeader = Match.value(authData.length < 256).pipe(
+      Match.when(true, () => new Uint8Array([0x58, authData.length])),
+      Match.when(
+        false,
+        () =>
+          new Uint8Array([0x59, authData.length >> 8, authData.length & 0xff]),
+      ),
+      Match.exhaustive,
+    )
+    // CBOR map(3): { "fmt": "none", "attStmt": {}, "authData": <bytes> }
+    const enc = new TextEncoder()
+    const attestationObject = concatMany([
+      new Uint8Array([0xa3, 0x63]),
+      enc.encode('fmt'),
+      new Uint8Array([0x64]),
+      enc.encode('none'),
+      new Uint8Array([0x67]),
+      enc.encode('attStmt'),
+      new Uint8Array([0xa0, 0x68]),
+      enc.encode('authData'),
+      authDataLenHeader,
+      authData,
+    ])
+    const clientDataStr = yield* encodeJsonEffect({
+      type: 'webauthn.create',
+      challenge: input.challengeB64Url,
+      origin: input.origin,
+      crossOrigin: false,
+    })
+    const credIdB64Url = Base64Url.encode(input.credentialIdBytes)
+    return yield* encodeJsonEffect({
+      id: credIdB64Url,
+      rawId: credIdB64Url,
+      type: 'public-key',
+      response: {
+        clientDataJSON: Base64Url.encode(enc.encode(clientDataStr)),
+        attestationObject: Base64Url.encode(attestationObject),
+      },
+      clientExtensionResults: {},
+    })
+  })
+
 const buildSignedWebAuthnAssertion = (input: {
   readonly credentialId: string
   readonly rpId: string
@@ -690,6 +781,195 @@ describe('SimpleWebAuthnVerifierLive Cryptographic FIDO2 Scenarios (@simplewebau
               expect(results.malformedRegReason).toBe(
                 'malformed_registration_response',
               )
+            }),
+          )
+        }),
+      ),
+  )
+
+  it.effect(
+    'Given a fresh ECDSA P-256 keypair and CBOR fmt=none attestationObject, When WebAuthnStepUpService enrolls the passkey via verifyRegistration and then verifies an assertion signed by that same key, Then the enrolled COSE public key persists and cryptographically authorizes the assertion end-to-end',
+    () =>
+      runEffectScenario(({ given, when, then }) =>
+        Effect.gen(function* () {
+          const setup = yield* given(
+            'a fresh ECDSA P-256 keypair, CBOR attestationObject, and canonical approval digest',
+            Effect.gen(function* () {
+              const keyPair = yield* Effect.tryPromise({
+                try: () =>
+                  crypto.subtle.generateKey(
+                    { name: 'ECDSA', namedCurve: 'P-256' },
+                    true,
+                    ['sign', 'verify'],
+                  ),
+                catch: () =>
+                  TestCryptoError.make({ operation: 'generate_reg_key' }),
+              })
+              const rawPubBuf = yield* Effect.tryPromise({
+                try: () => crypto.subtle.exportKey('raw', keyPair.publicKey),
+                catch: () =>
+                  TestCryptoError.make({ operation: 'export_reg_key' }),
+              })
+              const cosePubKey = encodeP256CoseKey(new Uint8Array(rawPubBuf))
+              const credentialIdBytes = new TextEncoder().encode(
+                'patchplane-reg-cred-01',
+              )
+              const credentialId = WebAuthnCredentialId.make(
+                Base64Url.encode(credentialIdBytes),
+              )
+              const rpId = 'inbox.patchplane.dev'
+              const origin = 'https://inbox.patchplane.dev'
+              const orgId = OrganizationId.make('org_enroll_e2e')
+              const actorUserId = UserId.make('usr_enroll_maintainer')
+              const crKey = makeChangeRequestKey({
+                organizationId: orgId,
+                installationId: InstallationId.make('99'),
+                repositoryNodeId: RepositoryNodeId.make('R_enroll'),
+                pullRequestNumber: PullRequestNumber.make(12),
+              })
+              const regChallenge = 'reg_chal_nonce_123456'
+              const approvalDigest = computeWebAuthnChallengeDigest({
+                commandId: CommandId.make('cmd_enroll_1'),
+                actionKind: 'requirement_approval',
+                expectedDecisionVersion: 0,
+                proposalVersionDigest: Sha256Hex.make(Str.repeat(64)('a')),
+                actorUserId,
+                changeRequestKey: crKey,
+                nonce: 'nonce_enroll_assert_1',
+                expiresAtMs: 60_000,
+              })
+              return {
+                keyPair,
+                cosePubKey,
+                credentialIdBytes,
+                credentialId,
+                rpId,
+                origin,
+                orgId,
+                actorUserId,
+                crKey,
+                regChallenge,
+                approvalDigest,
+              }
+            }),
+          )
+
+          const outcome = yield* when(
+            'creating registration options, enrolling via WebAuthnStepUpService, and verifying a signed assertion against the persisted public key',
+            Effect.gen(function* () {
+              const memStore = yield* makeInMemoryAuthorityStore
+              const composedLayer = Layer.mergeAll(
+                SimpleWebAuthnVerifierLive,
+                memStore.layer,
+                WebAuthnStepUpServiceLive.pipe(
+                  Layer.provide(SimpleWebAuthnVerifierLive),
+                  Layer.provide(memStore.layer),
+                  Layer.provide(DefaultAuthorityPolicyConfigLayer),
+                ),
+              )
+              return yield* composedLayer.pipe(
+                Layer.build,
+                Effect.flatMap((services) =>
+                  Effect.gen(function* () {
+                    const verifier = yield* WebAuthnVerifierPort
+                    const stepUp = yield* WebAuthnStepUpService
+                    const authorityStore = yield* AuthorityStore
+
+                    const regOptions =
+                      yield* verifier.createRegistrationOptions({
+                        rpId: setup.rpId,
+                        rpName: 'Patchplane Inbox',
+                        userId: setup.actorUserId,
+                        userDisplayName: 'Maintainer',
+                        challenge: setup.regChallenge,
+                        existingCredentialIds: [],
+                      })
+                    const regJson = yield* buildNoneAttestationRegistration({
+                      credentialIdBytes: setup.credentialIdBytes,
+                      rpId: setup.rpId,
+                      origin: setup.origin,
+                      challengeB64Url: regOptions.challenge,
+                      cosePubKey: setup.cosePubKey,
+                      signCount: 0,
+                    })
+                    const enrolled = yield* stepUp.enrollPasskey({
+                      organizationId: setup.orgId,
+                      userId: setup.actorUserId,
+                      expectedChallenge: setup.regChallenge,
+                      expectedOrigin: setup.origin,
+                      rawResponseJson: regJson,
+                    })
+
+                    const challengeId =
+                      WebAuthnChallengeId.make('chal_post_enroll_1')
+                    yield* memStore.putWebAuthnChallenge({
+                      challenge: {
+                        challengeId,
+                        organizationId: setup.orgId,
+                        changeRequestKey: setup.crKey,
+                        commandId: CommandId.make('cmd_enroll_1'),
+                        actorUserId: setup.actorUserId,
+                        rpId: setup.rpId,
+                        nonce: 'nonce_enroll_assert_1',
+                        expectedDigest: setup.approvalDigest,
+                        createdAtMs: 0,
+                        expiresAtMs: 60_000,
+                      },
+                    })
+                    const assertOptions =
+                      yield* verifier.createAssertionOptions({
+                        rpId: setup.rpId,
+                        challengeDigest: setup.approvalDigest,
+                        allowedCredentialIds: [enrolled.credentialId],
+                        timeoutMs: 60_000,
+                      })
+                    const assertJson = yield* buildSignedWebAuthnAssertion({
+                      credentialId: String(enrolled.credentialId),
+                      rpId: setup.rpId,
+                      origin: setup.origin,
+                      challengeB64Url: assertOptions.challenge,
+                      signCount: 1,
+                      userVerified: true,
+                      privateKey: setup.keyPair.privateKey,
+                    })
+                    const proof = yield* stepUp.verifyAndRecordAssertion({
+                      organizationId: setup.orgId,
+                      actorUserId: setup.actorUserId,
+                      challengeId,
+                      credentialId: enrolled.credentialId,
+                      expectedOrigin: setup.origin,
+                      rawResponseJson: assertJson,
+                    })
+                    const storedCred =
+                      yield* authorityStore.getWebAuthnCredential({
+                        organizationId: setup.orgId,
+                        userId: setup.actorUserId,
+                        credentialId: enrolled.credentialId,
+                      })
+                    const storedProof =
+                      yield* authorityStore.getWebAuthnProofForChallenge({
+                        organizationId: setup.orgId,
+                        challengeId,
+                      })
+                    return { enrolled, proof, storedCred, storedProof }
+                  }).pipe(Effect.provide(services)),
+                ),
+                Effect.scoped,
+              )
+            }),
+          )
+
+          yield* then(
+            'the enrolled passkey matches the original credential ID and COSE public key and cryptographically produces and persists the verified assertion proof',
+            Effect.sync(() => {
+              expect(outcome.enrolled.credentialId).toBe(setup.credentialId)
+              expect(outcome.enrolled.publicKey).toEqual(setup.cosePubKey)
+              expect(Option.isSome(outcome.storedCred)).toBe(true)
+              expect(outcome.proof.credentialId).toBe(setup.credentialId)
+              expect(outcome.proof.userVerified).toBe(true)
+              expect(outcome.proof.signCount).toBe(1)
+              expect(outcome.proof.presentedDigest).toBe(setup.approvalDigest)
+              expect(outcome.storedProof).toEqual(Option.some(outcome.proof))
             }),
           )
         }),

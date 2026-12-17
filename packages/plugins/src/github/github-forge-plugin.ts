@@ -1,5 +1,7 @@
 import { TimingSafeEqual } from '@distilled.cloud/core/timing-safe-equal'
 import * as TimingSafeEqualNode from '@distilled.cloud/core/timing-safe-equal-node'
+import * as GitHubApp from '@distilled.cloud/github/App'
+import * as GitHubApps from '@distilled.cloud/github/apps'
 import * as GitHubCredentials from '@distilled.cloud/github/Credentials'
 import * as GitHubRepos from '@distilled.cloud/github/repos'
 import * as GitHubWebhooks from '@distilled.cloud/github/Webhooks'
@@ -10,7 +12,7 @@ import * as HttpClient from 'effect/http/HttpClient'
 import * as Layer from 'effect/Layer'
 import * as Match from 'effect/Match'
 import * as Option from 'effect/Option'
-import type * as Redacted from 'effect/Redacted'
+import * as Redacted from 'effect/Redacted'
 import * as Schema from 'effect/Schema'
 import * as Str from 'effect/String'
 import {
@@ -53,6 +55,177 @@ export const makeStaticInstallationTokenResolver =
   ): GitHubForgeConfigShape['resolveInstallationToken'] =>
   () =>
     Effect.succeed(token)
+
+/**
+ * Real per-installation GitHub App token minter built on `@distilled.cloud/github/App`
+ * (zero Promise bridges; WebCrypto RS256 JWT signing works identically on Node,
+ * Bun, and Cloudflare Workers for both PKCS#1 and PKCS#8 GitHub App PEMs).
+ *
+ * @stability unstable
+ */
+export const makeGitHubAppInstallationTokenResolver =
+  (input: {
+    readonly appId: string | number
+    readonly privateKey: Redacted.Redacted
+    readonly httpClient: HttpClient.HttpClient
+    readonly apiBaseUrl?: string
+    readonly userAgent?: string
+  }): GitHubForgeConfigShape['resolveInstallationToken'] =>
+  (installationId) =>
+    Effect.gen(function* () {
+      const jwt = yield* GitHubApp.appJwt({
+        appId: input.appId,
+        privateKey: input.privateKey,
+      })
+      const jwtContext = Context.make(
+        GitHubCredentials.Credentials,
+        Effect.succeed({
+          token: jwt,
+          apiBaseUrl:
+            input.apiBaseUrl ?? GitHubCredentials.DEFAULT_API_BASE_URL,
+          userAgent: input.userAgent ?? GitHubCredentials.DEFAULT_USER_AGENT,
+        }),
+      ).pipe(Context.add(HttpClient.HttpClient, input.httpClient))
+      const minted = yield* GitHubApps.createInstallationAccessToken({
+        installation_id: Number(String(installationId)),
+      }).pipe(Effect.provide(jwtContext))
+      return Match.value(minted.token).pipe(
+        Match.when(Redacted.isRedacted, (token) => token),
+        Match.orElse((token) => Redacted.make(String(token))),
+      )
+    }).pipe(
+      Effect.mapError((err) =>
+        ForgeApiError.make({
+          operation: 'GitHubForge.resolveInstallationToken',
+          reason: err._tag,
+        }),
+      ),
+      withObservedSpan('GitHubForge.resolveInstallationToken'),
+    )
+
+/**
+ * Resolves the GitHub App installation record (`InstallationId` + owner login/id)
+ * for a repository using a live RS256 App JWT (`@distilled.cloud/github/App`).
+ *
+ * @stability unstable
+ */
+export const resolveGitHubAppRepoInstallation = (input: {
+  readonly appId: string | number
+  readonly privateKey: Redacted.Redacted
+  readonly owner: string
+  readonly repo: string
+  readonly httpClient: HttpClient.HttpClient
+  readonly apiBaseUrl?: string
+  readonly userAgent?: string
+}): Effect.Effect<
+  {
+    readonly installationId: InstallationId
+    readonly accountLogin: string
+    readonly accountId: GitHubUserId
+  },
+  ForgeApiError
+> =>
+  Effect.gen(function* () {
+    const jwt = yield* GitHubApp.appJwt({
+      appId: input.appId,
+      privateKey: input.privateKey,
+    })
+    const jwtContext = Context.make(
+      GitHubCredentials.Credentials,
+      Effect.succeed({
+        token: jwt,
+        apiBaseUrl: input.apiBaseUrl ?? GitHubCredentials.DEFAULT_API_BASE_URL,
+        userAgent: input.userAgent ?? GitHubCredentials.DEFAULT_USER_AGENT,
+      }),
+    ).pipe(Context.add(HttpClient.HttpClient, input.httpClient))
+    const installation = yield* GitHubApps.getRepoInstallation({
+      owner: input.owner,
+      repo: input.repo,
+    }).pipe(Effect.provide(jwtContext))
+    const account = installation.account
+    if (
+      account === null ||
+      account === undefined ||
+      !('login' in account) ||
+      typeof account.login !== 'string' ||
+      typeof account.id !== 'number'
+    ) {
+      return yield* ForgeApiError.make({
+        operation: 'GitHubForge.resolveRepoInstallation',
+        reason: 'missing_installation_account',
+      })
+    }
+    return {
+      installationId: InstallationId.make(String(installation.id)),
+      accountLogin: account.login,
+      accountId: GitHubUserId.make(account.id),
+    }
+  }).pipe(
+    Effect.mapError((err) =>
+      ForgeApiError.make({
+        operation: 'GitHubForge.resolveRepoInstallation',
+        reason: err._tag,
+      }),
+    ),
+    withObservedSpan('GitHubForge.resolveRepoInstallation'),
+  )
+
+/**
+ * Lists repository collaborators using a resolved installation token (used by
+ * live integration verification and collaborator sync).
+ *
+ * @stability unstable
+ */
+export const listGitHubRepoCollaborators = (input: {
+  readonly installationId: InstallationId
+  readonly owner: string
+  readonly repo: string
+  readonly resolveInstallationToken: GitHubForgeConfigShape['resolveInstallationToken']
+  readonly httpClient: HttpClient.HttpClient
+  readonly apiBaseUrl?: string
+  readonly userAgent?: string
+}): Effect.Effect<
+  ReadonlyArray<{
+    readonly login: string
+    readonly id: GitHubUserId
+  }>,
+  ForgeApiError
+> =>
+  Effect.gen(function* () {
+    const token = yield* input.resolveInstallationToken(input.installationId)
+    const callContext = Context.make(
+      GitHubCredentials.Credentials,
+      Effect.succeed({
+        token,
+        apiBaseUrl: input.apiBaseUrl ?? GitHubCredentials.DEFAULT_API_BASE_URL,
+        userAgent: input.userAgent ?? GitHubCredentials.DEFAULT_USER_AGENT,
+      }),
+    ).pipe(Context.add(HttpClient.HttpClient, input.httpClient))
+    const collaborators = yield* GitHubRepos.listCollaborators({
+      owner: input.owner,
+      repo: input.repo,
+      per_page: 10,
+    }).pipe(
+      Effect.provide(callContext),
+      Effect.mapError((err) =>
+        ForgeApiError.make({
+          operation: 'GitHubForge.listRepoCollaborators',
+          reason: err._tag,
+        }),
+      ),
+    )
+    const result: Array<{ readonly login: string; readonly id: GitHubUserId }> =
+      []
+    for (const c of collaborators) {
+      if (typeof c.login === 'string' && typeof c.id === 'number') {
+        result.push({
+          login: c.login,
+          id: GitHubUserId.make(c.id),
+        })
+      }
+    }
+    return result
+  }).pipe(withObservedSpan('GitHubForge.listRepoCollaborators'))
 
 const RawGitHubIssueCommentPayloadSchema = Schema.Struct({
   action: Schema.String,
