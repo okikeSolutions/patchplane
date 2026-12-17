@@ -326,7 +326,7 @@ describe('PostgreSQL 17 TLS policy, FORCE RLS, and concurrency fencing (opt-in l
                     const orgB = OrganizationId.make(`org_pg_rls_b_${runId}`)
                     const crKeyB = makeChangeRequestKey({
                       organizationId: orgB,
-                      installationId: InstallationId.make('inst_rls_b'),
+                      installationId: InstallationId.make('9001'),
                       repositoryNodeId: RepositoryNodeId.make('R_rls_b'),
                       pullRequestNumber: PullRequestNumber.make(1),
                     })
@@ -382,7 +382,7 @@ describe('PostgreSQL 17 TLS policy, FORCE RLS, and concurrency fencing (opt-in l
                             VALUES (
                               ${orgB},
                               ${crKeyB},
-                              'inst_rls_b',
+                              '9001',
                               'R_rls_b',
                               1,
                               0,
@@ -470,7 +470,7 @@ describe('PostgreSQL 17 TLS policy, FORCE RLS, and concurrency fencing (opt-in l
                     const runId = yield* random.uuidV7()
                     const nowMs = yield* Clock.currentTimeMillis
                     const orgId = OrganizationId.make(`org_pg_race_${runId}`)
-                    const installationId = InstallationId.make('inst_pg_race_1')
+                    const installationId = InstallationId.make('9002')
                     const repoNodeId = RepositoryNodeId.make('R_kgDO_pg_race')
                     const prNumber = PullRequestNumber.make(77)
                     const crKey = makeChangeRequestKey({
