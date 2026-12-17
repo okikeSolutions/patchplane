@@ -42,12 +42,13 @@ export interface AuthIdentityPortShape {
   }) => Effect.Effect<string, AuthIdentityError>
 
   /**
-   * Constructs an AuthKit `max_age=0` re-authentication URL used for
-   * lost-device passkey enrollment recovery.
+   * Constructs an AuthKit `max_age=0` re-authentication URL with CSRF + PKCE
+   * (`S256`) used for lost-device passkey enrollment recovery.
    */
   readonly buildStepUpRecoveryUrl: (input: {
     readonly redirectUri: string
     readonly state: string
+    readonly codeChallenge: string
   }) => Effect.Effect<string, AuthIdentityError>
 }
 

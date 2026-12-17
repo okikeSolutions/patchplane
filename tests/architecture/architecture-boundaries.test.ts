@@ -43,6 +43,7 @@ const FORBIDDEN_CORE_IMPORT_PREFIXES: ReadonlyArray<string> = [
   '@effect/platform-bun',
   '@effect/sql-pg',
   '@distilled.cloud/',
+  '@simplewebauthn/',
   '@workos-inc/',
   '@octokit/',
   'pg',
@@ -422,7 +423,7 @@ describe('Phase 0 Mechanical Architecture & Security Scenarios', () => {
     )
 
     it.effect(
-      'Given the Phase-0 infra security policies and Effect boundary registry, When decoded and evaluated against S-01, S-09, and S-13 invariants, Then Hyperdrive no-cache/TLS/RLS, disabled workers.dev, separate eTLD+1 artifact origin, and zero Promise exceptions hold',
+      'Given the Phase-0 infra security policies and Effect boundary registry, When decoded and evaluated against S-01, S-09, and S-13 invariants, Then Hyperdrive no-cache/TLS/RLS, disabled workers.dev, separate eTLD+1 artifact origin, and exact registered Promise exceptions hold',
       () =>
         runEffectScenario(({ given, when, then }) =>
           Effect.gen(function* () {
@@ -444,7 +445,7 @@ describe('Phase 0 Mechanical Architecture & Security Scenarios', () => {
             )
 
             yield* then(
-              'every normative infra default and zero-exception boundary contract holds',
+              'every normative infra default and registered boundary exception contract holds',
               Effect.sync(() => {
                 expect(inputs.hyperdrive.caching.disabled).toBe(true)
                 expect(inputs.hyperdrive.sslmode).toBe('verify-full')

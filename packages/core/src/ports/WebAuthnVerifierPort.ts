@@ -33,10 +33,29 @@ export interface WebAuthnAssertionOptions {
 
 export interface WebAuthnRegistrationOptions {
   readonly challenge: string
-  readonly rpId: string
-  readonly rpName: string
+  readonly rp: {
+    readonly id: string
+    readonly name: string
+  }
+  readonly user: {
+    readonly id: string
+    readonly name: string
+    readonly displayName: string
+  }
+  readonly pubKeyCredParams: ReadonlyArray<{
+    readonly type: 'public-key'
+    readonly alg: number
+  }>
   readonly timeout: number
-  readonly userVerification: 'required'
+  readonly attestation: 'none' | 'direct' | 'indirect' | 'enterprise'
+  readonly excludeCredentials: ReadonlyArray<{
+    readonly id: WebAuthnCredentialId
+    readonly type: 'public-key'
+  }>
+  readonly authenticatorSelection: {
+    readonly residentKey: 'required' | 'preferred' | 'discouraged'
+    readonly userVerification: 'required'
+  }
 }
 
 export interface VerifiedWebAuthnRegistration {

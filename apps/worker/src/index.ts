@@ -5,6 +5,7 @@ import type { HealthCheckResponse } from '@patchplane/contracts/schemas'
 import { ChangeRequestEntityLive } from '@patchplane/core/entities/ChangeRequestEntityLive'
 import { OrganizationInboxEntityLive } from '@patchplane/core/entities/OrganizationInboxEntityLive'
 import { AuthorityServiceLive } from '@patchplane/core/services/AuthorityService'
+import { WebAuthnStepUpServiceLive } from '@patchplane/core/services/WebAuthnStepUpService'
 import { AnalyticsService } from '@patchplane/observability/AnalyticsService'
 import { withObservedSpan } from '@patchplane/observability/Observability'
 import { GitHubForgePluginLive } from '@patchplane/plugins/github/github-forge-plugin'
@@ -30,16 +31,20 @@ export const ControlPlaneEntitiesLayer = Layer.mergeAll(
 
 /**
  * Complete Phase-1 edge-composed control-plane host layer binding the Effect
- * Cluster entities together with the concrete WorkOS AuthKit, GitHub App
- * webhook/permissions, and SimpleWebAuthn FIDO2 verification plugins.
+ * Cluster entities, the cryptographic `WebAuthnStepUpServiceLive` (wired to
+ * `SimpleWebAuthnVerifierLive` + `AuthorityStorePgLive`), and the concrete
+ * WorkOS AuthKit and GitHub App webhook/permissions plugins.
  *
  * @stability unstable
  */
 export const ControlPlaneHostLayer = Layer.mergeAll(
   ControlPlaneEntitiesLayer,
+  WebAuthnStepUpServiceLive.pipe(
+    Layer.provide(SimpleWebAuthnVerifierLive),
+    Layer.provide(AuthorityStorePgLive),
+  ),
   WorkosAuthPluginLive,
   GitHubForgePluginLive,
-  SimpleWebAuthnVerifierLive,
 )
 
 /**

@@ -9,6 +9,7 @@
     "./ports/ForgeAuthorityPort": "./src/ports/ForgeAuthorityPort.ts",
     "./ports/WebAuthnVerifierPort": "./src/ports/WebAuthnVerifierPort.ts",
     "./services/AuthorityService": "./src/services/AuthorityService.ts",
+    "./services/WebAuthnStepUpService": "./src/services/WebAuthnStepUpService.ts",
     "./entities/ChangeRequestEntityLive": "./src/entities/ChangeRequestEntityLive.ts",
     "./entities/OrganizationInboxEntityLive": "./src/entities/OrganizationInboxEntityLive.ts",
     "./testing/InMemoryAuthorityStore": "./src/testing/InMemoryAuthorityStore.ts"

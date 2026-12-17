@@ -53,26 +53,33 @@ export interface ForgeAuthorityPortShape {
   }) => Effect.Effect<void, ForgeWebhookError>
 
   /**
-   * Decodes and enforces S-04 invariants on an `issue_comment` webhook:
+   * Verifies `X-Hub-Signature-256` in constant time, then decodes and enforces
+   * S-04 invariants on an `issue_comment` webhook:
+   * - valid HMAC-SHA256 signature over raw request bytes
    * - `action === 'created'`
    * - `sender.type === 'User'`
    * - `sender.id === comment.user.id`
    * - absent `performed_via_github_app`
-   * - targets a pull request (`issue.pull_request` present)
+   * - targets a pull request (`issue.pull_request` object present)
    */
-  readonly parseIssueCommentWebhook: (input: {
+  readonly verifyAndParseIssueCommentWebhook: (input: {
     readonly deliveryGuid: string
     readonly rawBody: string
+    readonly signatureHeader: string | undefined
   }) => Effect.Effect<VerifiedIssueCommentEvent, ForgeWebhookError>
 
   /**
-   * Fetches the live repository permission level for a GitHub collaborator and
-   * stamps `verifiedAtMs` with the trusted server clock for `<= 30s` freshness checks.
+   * Fetches the live repository permission level for a GitHub collaborator
+   * using a per-installation token, verifies `response.user.id` matches
+   * `expectedGitHubUserId`, and stamps `verifiedAtMs` BEFORE the outbound call
+   * so staleness is conservatively measured against the `<= 30s` bound.
    */
   readonly fetchLiveRepoPermission: (input: {
+    readonly installationId: InstallationId
     readonly owner: string
     readonly repo: string
     readonly username: string
+    readonly expectedGitHubUserId: GitHubUserId
   }) => Effect.Effect<RepoPermissionCheckResult, ForgeApiError>
 }
 

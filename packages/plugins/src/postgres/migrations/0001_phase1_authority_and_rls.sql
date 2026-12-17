@@ -80,6 +80,7 @@ CREATE TABLE IF NOT EXISTS webauthn_credentials (
   user_id TEXT NOT NULL,
   credential_id TEXT NOT NULL,
   rp_id TEXT NOT NULL,
+  public_key BYTEA NOT NULL,
   sign_count BIGINT NOT NULL DEFAULT 0 CHECK (sign_count >= 0 AND sign_count <= 4294967295),
   created_at_ms BIGINT NOT NULL,
   PRIMARY KEY (organization_id, user_id, credential_id)

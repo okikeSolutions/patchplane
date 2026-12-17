@@ -6,7 +6,9 @@ import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Path from 'effect/Path'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
+import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
+import * as Str from 'effect/String'
 import { runEffectScenario } from '@patchplane/testing'
 import { getRepoRoot } from './architecture-files.ts'
 
@@ -15,9 +17,25 @@ interface ProcessCheckResult {
   readonly output: string
 }
 
+const OxlintDiagnosticSchema = Schema.Struct({
+  message: Schema.String,
+  code: Schema.String,
+  severity: Schema.String,
+  filename: Schema.String,
+})
+
+const OxlintJsonReportSchema = Schema.Struct({
+  diagnostics: Schema.Array(OxlintDiagnosticSchema),
+})
+
+const decodeOxlintReport = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(OxlintJsonReportSchema),
+)
+
 interface ToolchainGateResultsShape {
   readonly tsrsResult: ProcessCheckResult
-  readonly oxlintResult: ProcessCheckResult
+  readonly oxlintStatus: number
+  readonly oxlintDiagnostics: ReadonlyArray<typeof OxlintDiagnosticSchema.Type>
 }
 
 class ToolchainGateResults extends Context.Service<
@@ -63,10 +81,13 @@ const ToolchainGateResultsLayer = Layer.effect(
         '-p',
         'tests/fixtures/tsconfig.json',
       ]),
-      oxlintResult: runEffectTsgo([
+      oxlintRaw: runEffectTsgo([
         '--tsrs-lint=7.1.0-rc.3',
         'oxlint',
         '--type-aware',
+        '--deny-warnings',
+        '--format',
+        'json',
         '--tsconfig',
         'tests/fixtures/tsconfig.json',
         '-c',
@@ -76,6 +97,16 @@ const ToolchainGateResultsLayer = Layer.effect(
       ]),
     },
     { concurrency: 'unbounded' },
+  ).pipe(
+    Effect.flatMap(({ tsrsResult, oxlintRaw }) =>
+      decodeOxlintReport(oxlintRaw.output).pipe(
+        Effect.map((parsed) => ({
+          tsrsResult,
+          oxlintStatus: oxlintRaw.status,
+          oxlintDiagnostics: parsed.diagnostics,
+        })),
+      ),
+    ),
   ),
 ).pipe(Layer.provide(BunServices.layer))
 
@@ -108,7 +139,7 @@ describe('Phase 0 Effect LSP + tsrs + Oxlint Toolchain Gate Scenarios', () => {
     )
 
     it.effect(
-      'Given a negative production fixture with floating promises, floating effects, unregistered async boundaries, ternaries, and switch statements, When type-aware Oxlint runs, Then every Patchplane and Effect rule rejects it',
+      'Given a negative production fixture with floating promises, floating effects, unregistered async boundaries, ternaries, and switch statements, When type-aware Oxlint runs, Then every Patchplane and Effect rule rejects it at error severity',
       () =>
         runEffectScenario(({ given, when, then }) =>
           Effect.gen(function* () {
@@ -117,34 +148,44 @@ describe('Phase 0 Effect LSP + tsrs + Oxlint Toolchain Gate Scenarios', () => {
               ToolchainGateResults,
             )
 
-            const result = yield* when(
-              'Oxlint diagnostics for negative-lint.ts are inspected',
-              Effect.succeed(results.oxlintResult),
+            const fileDiagnostics = yield* when(
+              'Oxlint JSON diagnostics for tests/fixtures/negative-lint.ts are filtered',
+              Effect.succeed(
+                Arr.filter(results.oxlintDiagnostics, (d) =>
+                  Str.endsWith('tests/fixtures/negative-lint.ts')(d.filename),
+                ),
+              ),
             )
 
             yield* then(
-              'Oxlint exits non-zero and reports floating promises, floating effects, unregistered boundaries, ternaries, and switch',
+              'every Patchplane and Effect rule fires at error severity on negative-lint.ts',
               Effect.sync(() => {
-                expect(result.status).not.toBe(0)
-                expect(result.output).toContain('no-floating-promises')
-                expect(result.output).toContain('effecttsgo(floating-effect)')
-                expect(result.output).toContain('patchplane(no-raw-effect-run)')
-                expect(result.output).toContain(
+                expect(results.oxlintStatus).not.toBe(0)
+                const errorCodes = Arr.map(
+                  Arr.filter(fileDiagnostics, (d) => d.severity === 'error'),
+                  (d) => d.code,
+                )
+                expect(
+                  Arr.some(errorCodes, (code) =>
+                    Str.includes('no-floating-promises')(code),
+                  ),
+                ).toBe(true)
+                expect(errorCodes).toContain('effecttsgo(floating-effect)')
+                expect(errorCodes).toContain('patchplane(no-raw-effect-run)')
+                expect(errorCodes).toContain(
                   'patchplane(no-unregistered-promise-boundary)',
                 )
-                expect(result.output).toContain(
+                expect(errorCodes).toContain(
                   'patchplane(no-detached-effect-fork)',
                 )
-                expect(result.output).toContain(
+                expect(errorCodes).toContain(
                   'patchplane(no-throw-in-effect-sync)',
                 )
-                expect(result.output).toContain(
+                expect(errorCodes).toContain(
                   'patchplane(no-until-executed-verification-queue)',
                 )
-                expect(result.output).toContain('patchplane-effect(no-ternary)')
-                expect(result.output).toContain(
-                  'patchplane-effect(prefer-match)',
-                )
+                expect(errorCodes).toContain('patchplane-effect(no-ternary)')
+                expect(errorCodes).toContain('patchplane-effect(prefer-match)')
               }),
             )
           }),
@@ -152,7 +193,7 @@ describe('Phase 0 Effect LSP + tsrs + Oxlint Toolchain Gate Scenarios', () => {
     )
 
     it.effect(
-      'Given a negative test fixture containing a unit test, a fake-renamed Given-When-Then title without structured steps, a UI text assertion, and bun:test, When type-aware Oxlint runs, Then patchplane-tests rules reject all four violations',
+      'Given a negative test fixture containing a unit test, a fake-renamed Given-When-Then title without structured steps, a UI text assertion, and bun:test, When type-aware Oxlint runs, Then patchplane-tests rules reject all four violations at error severity',
       () =>
         runEffectScenario(({ given, when, then }) =>
           Effect.gen(function* () {
@@ -161,28 +202,44 @@ describe('Phase 0 Effect LSP + tsrs + Oxlint Toolchain Gate Scenarios', () => {
               ToolchainGateResults,
             )
 
-            const result = yield* when(
-              'Oxlint diagnostics for negative-unit-test.test.ts are inspected',
-              Effect.succeed(results.oxlintResult),
+            const fileDiagnostics = yield* when(
+              'Oxlint JSON diagnostics for tests/fixtures/negative-unit-test.test.ts are filtered',
+              Effect.succeed(
+                Arr.filter(results.oxlintDiagnostics, (d) =>
+                  Str.endsWith('tests/fixtures/negative-unit-test.test.ts')(
+                    d.filename,
+                  ),
+                ),
+              ),
             )
 
             yield* then(
-              'Oxlint rejects the unit test, fake GWT title without steps, UI text assertion, and bun:test import',
+              'all four patchplane-tests rules fire at error severity on negative-unit-test.test.ts',
               Effect.sync(() => {
-                expect(result.status).not.toBe(0)
-                expect(result.output).toContain(
+                expect(results.oxlintStatus).not.toBe(0)
+                const errorDiags = Arr.filter(
+                  fileDiagnostics,
+                  (d) => d.severity === 'error',
+                )
+                const errorCodes = Arr.map(errorDiags, (d) => d.code)
+                const errorMessages = Arr.map(errorDiags, (d) => d.message)
+                expect(errorCodes).toContain(
                   'patchplane-tests(only-property-or-scenario)',
                 )
-                expect(result.output).toContain(
-                  'Example-based unit tests are banned',
-                )
-                expect(result.output).toContain(
-                  'Scenario tests must execute structured',
-                )
-                expect(result.output).toContain(
+                expect(
+                  Arr.some(errorMessages, (m) =>
+                    Str.includes('Example-based unit tests are banned')(m),
+                  ),
+                ).toBe(true)
+                expect(
+                  Arr.some(errorMessages, (m) =>
+                    Str.includes('Scenario tests must execute structured')(m),
+                  ),
+                ).toBe(true)
+                expect(errorCodes).toContain(
                   'patchplane-tests(no-ui-text-assertions)',
                 )
-                expect(result.output).toContain('patchplane-tests(no-bun-test)')
+                expect(errorCodes).toContain('patchplane-tests(no-bun-test)')
               }),
             )
           }),

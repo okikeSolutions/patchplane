@@ -48,6 +48,7 @@ export interface StoredWebAuthnCredential {
   readonly organizationId: OrganizationId
   readonly userId: UserId
   readonly rpId: string
+  readonly publicKey: Uint8Array
   readonly signCount: number
 }
 
@@ -161,6 +162,16 @@ export interface AuthorityStoreShape {
     Option.Option<StoredWebAuthnCredential>,
     StoragePersistenceError
   >
+
+  readonly registerWebAuthnCredential: (input: {
+    readonly credential: StoredWebAuthnCredential
+    readonly createdAtMs: number
+  }) => Effect.Effect<void, StoragePersistenceError>
+
+  readonly recordVerifiedWebAuthnProof: (input: {
+    readonly organizationId: OrganizationId
+    readonly proof: WebAuthnAssertionProof
+  }) => Effect.Effect<void, AuthorizationDeniedError | StoragePersistenceError>
 
   readonly getMcpGrant: (input: {
     readonly organizationId: OrganizationId

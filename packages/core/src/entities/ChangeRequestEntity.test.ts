@@ -179,6 +179,7 @@ describe('Phase 1 ChangeRequestEntity & OrganizationInboxEntity Properties & Sce
             organizationId: orgId,
             userId: confirmingUserId,
             rpId: 'inbox.patchplane.dev',
+            publicKey: new Uint8Array([0xa5, 0x01, 0x02]),
             signCount: 0,
           })
           yield* store.putWebAuthnChallenge({
@@ -271,7 +272,7 @@ describe('Phase 1 ChangeRequestEntity & OrganizationInboxEntity Properties & Sce
             expect(replayErr.reason).toBe('command_not_pending')
           }
         }),
-      { arbitrary: { runs: 28 } },
+      { arbitrary: { runs: 40 } },
     )
 
     it.effect.prop(
@@ -517,6 +518,7 @@ describe('Phase 1 ChangeRequestEntity & OrganizationInboxEntity Properties & Sce
                   organizationId: orgId,
                   userId: maintainer,
                   rpId: 'inbox.patchplane.dev',
+                  publicKey: new Uint8Array([0xa5, 0x01, 0x02]),
                   signCount: 0,
                 })
                 yield* store.putWebAuthnChallenge({
@@ -795,6 +797,7 @@ describe('Phase 1 ChangeRequestEntity & OrganizationInboxEntity Properties & Sce
                   organizationId: orgId,
                   userId,
                   rpId: 'inbox.patchplane.dev',
+                  publicKey: new Uint8Array([0xa5, 0x01, 0x02]),
                   signCount: 5,
                 })
                 const clonedExpiresAt = nowMs + 60_000

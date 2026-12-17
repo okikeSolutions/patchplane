@@ -23,7 +23,16 @@ Each exception must record:
 - Boundary tests and the exact static-check allowance associated with the ID.
 - A review/removal condition, such as an upstream native integration becoming available.
 
-Convenience, existing code, and a framework name are insufficient justifications. V1 exceptions are not automatically accepted for V2. No concrete V2 Promise exception is approved by this document.
+Convenience, existing code, and a framework name are insufficient justifications. V1 exceptions are not automatically accepted for V2.
+
+### Approved V2 Promise Exceptions
+
+- **`simplewebauthn-server-promises`** (`packages/plugins/src/webauthn/simplewebauthn-verifier.ts`, `SimpleWebAuthnVerifierLive`, `kind: "try-promise"`, `expectedCount: 4` in `config/effect-boundaries.json`):
+  - **External contract & justification:** `@simplewebauthn/server@14.2.1` (`generateAuthenticationOptions`, `verifyAuthenticationResponse`, `generateRegistrationOptions`, `verifyRegistrationResponse`) uses Web Crypto async APIs for FIDO2 / WebAuthn CBOR, COSE, and attestation/assertion verification. No Effect-native WebAuthn verifier library exists, and hand-rolling CBOR/COSE/signature verification violates Patchplane's security-by-design rule.
+  - **Conversion limits:** Strictly four leaf `Effect.tryPromise` calls wrapping the four `@simplewebauthn/server` entry points. Zero application orchestration, retries, or persistence live inside the Promise callbacks.
+  - **Typed error mapping & interruption:** Every rejection maps to `WebAuthnVerificationError` (`Schema.TaggedError`). `@simplewebauthn/server` does not accept an `AbortSignal`, so in-flight Web Crypto calls cannot be cancelled mid-verification; cleanup ownership remains in the surrounding Effect scope with no leaked resources.
+  - **Boundary tests & static allowance:** Verified by `packages/plugins/src/webauthn/simplewebauthn-verifier.test.ts` (real ECDSA P-256 COSE key generation/signing/verification and negative L3 cases) and enforced to exact `expectedCount: 4` by `patchplane/no-unregistered-promise-boundary` + `tests/architecture/architecture-boundaries.test.ts`.
+  - **Removal condition:** Remove if an audited Effect-native WebAuthn server verification package replaces `@simplewebauthn/server`.
 
 ## Required enforcement
 

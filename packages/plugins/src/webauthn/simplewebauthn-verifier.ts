@@ -66,7 +66,7 @@ const encodeBase64Url = (input: string): string =>
  * Node with zero hand-rolled CBOR/COSE/signature math).
  *
  * Its 4 `Effect.tryPromise` bridges are explicitly registered in
- * `config/effect-boundaries.json`.
+ * `config/effect-boundaries.json` and documented in `docs/v2-effect-boundaries.md`.
  */
 export const SimpleWebAuthnVerifierLive = Layer.succeed(
   WebAuthnVerifierPort,
@@ -84,7 +84,7 @@ export const SimpleWebAuthnVerifierLive = Layer.succeed(
               rpID: input.rpId,
               challenge: challengeBytes,
               timeout: clampedTimeout,
-              userVerification: 'required',
+              userVerification: 'required' as const,
               allowCredentials: Arr.map(input.allowedCredentialIds, (id) => ({
                 id: String(id),
               })),
@@ -97,8 +97,8 @@ export const SimpleWebAuthnVerifierLive = Layer.succeed(
         })
         return {
           challenge: options.challenge,
-          rpId: input.rpId,
-          timeout: clampedTimeout,
+          rpId: options.rpId ?? input.rpId,
+          timeout: options.timeout ?? clampedTimeout,
           userVerification: 'required' as const,
           allowCredentialIds: input.allowedCredentialIds,
         }
@@ -114,6 +114,16 @@ export const SimpleWebAuthnVerifierLive = Layer.succeed(
           })
         }
         const decoded = decodedOpt.value
+        const expectedCredentialId = String(input.credential.credentialId)
+        if (
+          decoded.id !== expectedCredentialId ||
+          decoded.rawId !== expectedCredentialId
+        ) {
+          return yield* WebAuthnVerificationError.make({
+            operation: 'verifyAssertion',
+            reason: 'credential_id_mismatch',
+          })
+        }
         const responseBody = Match.value(decoded.response.userHandle).pipe(
           Match.when(Match.string, (userHandle) => ({
             clientDataJSON: decoded.response.clientDataJSON,
@@ -144,7 +154,7 @@ export const SimpleWebAuthnVerifierLive = Layer.succeed(
               expectedRPID: input.rpId,
               requireUserVerification: true,
               credential: {
-                id: String(input.credential.credentialId),
+                id: expectedCredentialId,
                 publicKey: new Uint8Array(input.credential.publicKey),
                 counter: input.credential.signCount,
               },
@@ -166,14 +176,25 @@ export const SimpleWebAuthnVerifierLive = Layer.succeed(
           })
         }
 
+        const newCounter = verification.authenticationInfo.newCounter
+        // WebAuthn L3 §7.2: synced passkeys may report signCount === 0, whereas
+        // hardware authenticators with non-zero counters must strictly increase.
+        if (
+          (input.credential.signCount > 0 || newCounter > 0) &&
+          newCounter <= input.credential.signCount
+        ) {
+          return yield* WebAuthnVerificationError.make({
+            operation: 'verifyAssertion',
+            reason: 'sign_count_rollback',
+          })
+        }
+
         const proof: WebAuthnAssertionProof = {
           challengeId: input.challengeId,
-          credentialId: WebAuthnCredentialId.make(
-            verification.authenticationInfo.credentialID,
-          ),
+          credentialId: input.credential.credentialId,
           rpId: input.rpId,
           userVerified: verification.authenticationInfo.userVerified,
-          signCount: verification.authenticationInfo.newCounter,
+          signCount: newCounter,
           presentedDigest: input.expectedDigest,
         }
         return proof
@@ -189,13 +210,14 @@ export const SimpleWebAuthnVerifierLive = Layer.succeed(
               rpID: input.rpId,
               rpName: input.rpName,
               userID: userIdBytes,
-              userName: input.userDisplayName,
+              userName: String(input.userId),
+              userDisplayName: input.userDisplayName,
               challenge: challengeBytes,
               timeout: WEBAUTHN_CHALLENGE_MAX_TTL_MS,
               attestationType: 'none',
               authenticatorSelection: {
                 residentKey: 'preferred',
-                userVerification: 'required',
+                userVerification: 'required' as const,
               },
               excludeCredentials: Arr.map(
                 input.existingCredentialIds,
@@ -212,10 +234,29 @@ export const SimpleWebAuthnVerifierLive = Layer.succeed(
         })
         return {
           challenge: options.challenge,
-          rpId: input.rpId,
-          rpName: input.rpName,
-          timeout: WEBAUTHN_CHALLENGE_MAX_TTL_MS,
-          userVerification: 'required' as const,
+          rp: {
+            id: options.rp.id ?? input.rpId,
+            name: options.rp.name,
+          },
+          user: {
+            id: options.user.id,
+            name: options.user.name,
+            displayName: options.user.displayName,
+          },
+          pubKeyCredParams: Arr.map(options.pubKeyCredParams, (param) => ({
+            type: 'public-key' as const,
+            alg: param.alg,
+          })),
+          timeout: options.timeout ?? WEBAUTHN_CHALLENGE_MAX_TTL_MS,
+          attestation: 'none' as const,
+          excludeCredentials: Arr.map(input.existingCredentialIds, (id) => ({
+            id,
+            type: 'public-key' as const,
+          })),
+          authenticatorSelection: {
+            residentKey: 'preferred' as const,
+            userVerification: 'required' as const,
+          },
         }
       }).pipe(withObservedSpan('SimpleWebAuthn.createRegistrationOptions')),
 
@@ -245,25 +286,18 @@ export const SimpleWebAuthnVerifierLive = Layer.succeed(
             }),
         })
 
-        if (
-          !verification.verified ||
-          verification.registrationInfo === undefined ||
-          !verification.registrationInfo.userVerified
-        ) {
+        const info = verification.registrationInfo
+        if (!verification.verified || info === undefined) {
           return yield* WebAuthnVerificationError.make({
             operation: 'verifyRegistration',
-            reason: 'registration_unverified',
+            reason: 'registration_not_verified',
           })
         }
 
         return {
-          credentialId: WebAuthnCredentialId.make(
-            verification.registrationInfo.credential.id,
-          ),
-          publicKey: new Uint8Array(
-            verification.registrationInfo.credential.publicKey,
-          ),
-          signCount: verification.registrationInfo.credential.counter,
+          credentialId: WebAuthnCredentialId.make(info.credential.id),
+          publicKey: new Uint8Array(info.credential.publicKey),
+          signCount: info.credential.counter,
         }
       }).pipe(withObservedSpan('SimpleWebAuthn.verifyRegistration')),
   } satisfies WebAuthnVerifierPortShape),
