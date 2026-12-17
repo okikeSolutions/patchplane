@@ -7,7 +7,7 @@ Agent-first PR verification platform. Treat all candidate code, sandbox outputs,
 - [V2 Spec](docs/v2-migration-spec.md) — product scope, interface parity, testing gates
 - [Security by Design](docs/v2-security-design-reference-2026-11-22.md) — normative security invariants
 - [Effect Boundaries](docs/v2-effect-boundaries.md) — Effect v4, `effect/ui`, and architecture rules
-- [ADR 0011](docs/adr/0011-vendor-agnostic-effect-cluster-workflows-effect-ui-and-alchemy-sandboxes.md) & [ADR 0012](docs/adr/0012-verifier-core-independence-budget-ledger-report-projection-and-stage2-security.md) — target architecture & verifier core (plus `docs/adr/0002`–`0010`)
+- [ADR 0011](docs/adr/0011-vendor-agnostic-effect-cluster-workflows-effect-ui-and-alchemy-sandboxes.md), [ADR 0012](docs/adr/0012-verifier-core-independence-budget-ledger-report-projection-and-stage2-security.md), & [ADR 0013](docs/adr/0013-built-in-effect-observability-and-telemetry-analytics.md) — target architecture, verifier core, & Phase-0 Effect observability/telemetry (plus `docs/adr/0002`–`0010`)
 - [Glossary](GLOSSARY.md), [Philosophy](docs/philosophy.md), [Review Checklist](REVIEW.md)
 
 ## Hard Rules
