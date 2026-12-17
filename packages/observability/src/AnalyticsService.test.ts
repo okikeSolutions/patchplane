@@ -10,7 +10,7 @@ import * as Option from 'effect/Option'
 import * as Redacted from 'effect/Redacted'
 import * as Ref from 'effect/Ref'
 import * as Schema from 'effect/Schema'
-import { OrganizationId } from '@patchplane/domain'
+import { OrganizationId } from '@patchplane/domain/ids'
 import { runEffectScenario } from '@patchplane/testing'
 import {
   AnalyticsConfig,

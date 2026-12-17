@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
+import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as Str from 'effect/String'
 import {
@@ -8,6 +9,7 @@ import {
   InstallationId,
   makeChangeRequestKey,
   OrganizationId,
+  parseChangeRequestKey,
   PullRequestNumber,
   RepositoryNodeId,
   Sha256Hex,
@@ -55,6 +57,15 @@ describe('Phase 0 Domain Identity Properties (ADR 0011 / S-14)', () => {
 
         const decoded = yield* decodeChangeRequestKey(key)
         expect(decoded).toBe(key)
+
+        const parsed = parseChangeRequestKey(key)
+        expect(Option.isSome(parsed)).toBe(true)
+        if (Option.isSome(parsed)) {
+          expect(parsed.value.organizationId).toBe(orgRaw)
+          expect(parsed.value.installationId).toBe(installRaw)
+          expect(parsed.value.repositoryNodeId).toBe(repoNodeRaw)
+          expect(parsed.value.pullRequestNumber).toBe(prNum)
+        }
 
         const mutableSlug = `${mutableOwner}/${mutableRepo}#${prNum}`
         const rejected = yield* Effect.exit(decodeChangeRequestKey(mutableSlug))

@@ -5,6 +5,10 @@ import * as Schema from 'effect/Schema'
 import * as Str from 'effect/String'
 import { runEffectScenario } from '@patchplane/testing'
 import {
+  PHASE1_MIGRATION_PATH,
+  TENANT_SCOPED_TABLES,
+} from '../../packages/plugins/src/postgres/schema-manifest.ts'
+import {
   CONTROL_PLANE_HYPERDRIVE_POLICY,
   INTERNAL_WORKER_SUBDOMAIN_POLICY,
   SANDBOXED_ARTIFACT_ORIGIN_POLICY,
@@ -284,6 +288,145 @@ describe('Phase 0 Mechanical Architecture & Security Scenarios', () => {
                 )
                 expect(decodedRegistry.version).toBe(2)
                 expect(decodedRegistry.exceptions).toEqual([])
+              }),
+            )
+          }),
+        ),
+    )
+
+    it.effect(
+      'Given the Phase-1 PostgreSQL migration and RLS transaction helper, When checked for tenant isolation and active-attempt locking invariants, Then every tenant table has ENABLE+FORCE RLS with transaction-scoped set_config and partial unique active-attempt locking',
+      () =>
+        runEffectScenario(({ given, when, then }) =>
+          Effect.gen(function* () {
+            const files = yield* given(
+              'the Phase-1 PostgreSQL migration SQL and RLS helper source',
+              Effect.all(
+                {
+                  migrationSql: readRepoFile(PHASE1_MIGRATION_PATH),
+                  rlsHelper: readRepoFile(
+                    'packages/plugins/src/postgres/rls.ts',
+                  ),
+                },
+                { concurrency: 2 },
+              ),
+            )
+
+            const missingControls = yield* when(
+              'every tenant-scoped table is checked for ENABLE+FORCE RLS and policies, and the RLS helper is checked for transaction-scoped set_config',
+              Effect.sync(() => {
+                const missing: Array<string> = []
+                for (const table of TENANT_SCOPED_TABLES) {
+                  if (
+                    !Str.includes(
+                      `ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY;`,
+                    )(files.migrationSql)
+                  ) {
+                    missing.push(`enable_rls:${table}`)
+                  }
+                  if (
+                    !Str.includes(
+                      `ALTER TABLE ${table} FORCE ROW LEVEL SECURITY;`,
+                    )(files.migrationSql)
+                  ) {
+                    missing.push(`force_rls:${table}`)
+                  }
+                  if (
+                    !Str.includes(`ON ${table}`)(files.migrationSql) ||
+                    !Str.includes(
+                      "current_setting('app.current_org_id', true)",
+                    )(files.migrationSql)
+                  ) {
+                    missing.push(`policy:${table}`)
+                  }
+                }
+                if (
+                  !Str.includes('verification_attempts_one_active_per_cr')(
+                    files.migrationSql,
+                  )
+                ) {
+                  missing.push('partial_unique_active_attempt_index')
+                }
+                if (
+                  !Str.includes(
+                    "set_config('app.current_org_id', ${input.organizationId}, true)",
+                  )(files.rlsHelper)
+                ) {
+                  missing.push('transaction_scoped_set_config')
+                }
+                if (/\bSET\s+app\.current_org_id\b/i.test(files.rlsHelper)) {
+                  missing.push('forbidden_session_level_set')
+                }
+                return missing
+              }),
+            )
+
+            yield* then(
+              'zero RLS or fencing controls are missing',
+              Effect.sync(() => {
+                expect(TENANT_SCOPED_TABLES.length).toBeGreaterThan(0)
+                expect(missingControls).toEqual([])
+              }),
+            )
+          }),
+        ),
+    )
+
+    it.effect(
+      'Given the Phase-1 cluster RPC contracts and package structure, When inspected for S-06 reference-only payloads and barrel removal, Then no raw untrusted text/credentials appear in RPC contracts and no multi-module barrel index.ts files exist',
+      () =>
+        runEffectScenario(({ given, when, then }) =>
+          Effect.gen(function* () {
+            const inputs = yield* given(
+              'the cluster RPC contract source and workspace source file list',
+              Effect.all(
+                {
+                  clusterContracts: readRepoFile(
+                    'packages/contracts/src/cluster.ts',
+                  ),
+                  allFiles: listWorkspaceSourceFiles,
+                },
+                { concurrency: 2 },
+              ),
+            )
+
+            const findings = yield* when(
+              'cluster RPC contracts are checked against forbidden raw/credential field names and packages are checked for banned barrel files',
+              Effect.sync(() => {
+                const violations: Array<string> = []
+                const bannedFields = [
+                  'proposalText',
+                  'commentBody',
+                  'rawDiff',
+                  'authorization:',
+                  'cookie:',
+                  'bearerToken',
+                ]
+                for (const field of bannedFields) {
+                  if (Str.includes(field)(inputs.clusterContracts)) {
+                    violations.push(`rpc_field:${field}`)
+                  }
+                }
+                const bannedBarrels = [
+                  'packages/domain/src/index.ts',
+                  'packages/contracts/src/index.ts',
+                  'packages/observability/src/index.ts',
+                  'packages/core/src/index.ts',
+                  'packages/plugins/src/index.ts',
+                ]
+                for (const barrel of bannedBarrels) {
+                  if (Arr.contains(inputs.allFiles, barrel)) {
+                    violations.push(`barrel:${barrel}`)
+                  }
+                }
+                return violations
+              }),
+            )
+
+            yield* then(
+              'zero reference-only or barrel violations exist',
+              Effect.sync(() => {
+                expect(findings).toEqual([])
               }),
             )
           }),

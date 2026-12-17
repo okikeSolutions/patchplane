@@ -5,7 +5,7 @@ import * as Predicate from 'effect/Predicate'
 import * as Rec from 'effect/Record'
 import * as Redacted from 'effect/Redacted'
 import * as Str from 'effect/String'
-import { TelemetryRedactionViolationError } from '@patchplane/domain'
+import { TelemetryRedactionViolationError } from '@patchplane/domain/errors'
 
 export const REDACTED_PLACEHOLDER = '[REDACTED]'
 const MAX_STRING_LENGTH = 512

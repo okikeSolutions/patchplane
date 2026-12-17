@@ -42,11 +42,10 @@
     },
     "apps/worker": {
       "name": "@patchplane/worker",
-      "version": "0.0.1",
+      "version": "2.0.0-phase1",
       "dependencies": {
         "@patchplane/contracts": "workspace:*",
         "@patchplane/core": "workspace:*",
-        "@patchplane/domain": "workspace:*",
         "@patchplane/observability": "workspace:*",
         "@patchplane/plugins": "workspace:*",
         "effect": "4.2.1",
@@ -68,7 +67,7 @@
     },
     "packages/contracts": {
       "name": "@patchplane/contracts",
-      "version": "0.0.1",
+      "version": "2.0.0-phase1",
       "dependencies": {
         "@patchplane/domain": "workspace:*",
         "effect": "4.2.1",
@@ -76,7 +75,7 @@
     },
     "packages/core": {
       "name": "@patchplane/core",
-      "version": "0.0.1",
+      "version": "2.0.0-phase1",
       "dependencies": {
         "@patchplane/contracts": "workspace:*",
         "@patchplane/domain": "workspace:*",
@@ -86,14 +85,14 @@
     },
     "packages/domain": {
       "name": "@patchplane/domain",
-      "version": "0.0.1",
+      "version": "2.0.0-phase1",
       "dependencies": {
         "effect": "4.2.1",
       },
     },
     "packages/observability": {
       "name": "@patchplane/observability",
-      "version": "0.0.1",
+      "version": "2.0.0-phase1",
       "dependencies": {
         "@patchplane/domain": "workspace:*",
         "effect": "4.2.1",
@@ -101,9 +100,8 @@
     },
     "packages/plugins": {
       "name": "@patchplane/plugins",
-      "version": "0.0.1",
+      "version": "2.0.0-phase1",
       "dependencies": {
-        "@patchplane/contracts": "workspace:*",
         "@patchplane/core": "workspace:*",
         "@patchplane/domain": "workspace:*",
         "@patchplane/observability": "workspace:*",

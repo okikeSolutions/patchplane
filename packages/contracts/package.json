@@ -1,10 +1,11 @@
 {
   "name": "@patchplane/contracts",
-  "version": "0.0.1",
+  "version": "2.0.0-phase1",
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    "./cluster": "./src/cluster.ts",
+    "./schemas": "./src/schemas.ts"
   },
   "dependencies": {
     "@patchplane/domain": "workspace:*",

@@ -1,0 +1,168 @@
+import * as Context from 'effect/Context'
+import type * as Effect from 'effect/Effect'
+import type * as Option from 'effect/Option'
+import type {
+  ActiveAttemptSummary,
+  AuthorizationReceipt,
+  ChangeRequestSnapshot,
+  DecisionStatus,
+  McpDelegatedGrantRecord,
+  RepositoryPermissionLevel,
+  StoredCommandRecord,
+  WebAuthnAssertionProof,
+  WebAuthnChallengeRecord,
+} from '@patchplane/domain/authority'
+import type {
+  ActiveAttemptConflictError,
+  AuthorizationDeniedError,
+  CommandNotFoundError,
+  StaleVersionConflictError,
+  StoragePersistenceError,
+} from '@patchplane/domain/errors'
+import type {
+  AttemptId,
+  AuthorizationReceiptId,
+  ChangeRequestKey,
+  CommandId,
+  CommitSha,
+  McpGrantId,
+  OrganizationId,
+  RepositoryNodeId,
+  Sha256Hex,
+  UserId,
+  WebAuthnChallengeId,
+  WebAuthnCredentialId,
+} from '@patchplane/domain/ids'
+
+export interface RepoPermissionCheckResult {
+  readonly permission: RepositoryPermissionLevel
+  readonly verifiedAtMs: number
+}
+
+export interface StoredWebAuthnCredential {
+  readonly credentialId: WebAuthnCredentialId
+  readonly organizationId: OrganizationId
+  readonly userId: UserId
+  readonly rpId: string
+  readonly signCount: number
+}
+
+export interface RecordPendingDecisionInput {
+  readonly organizationId: OrganizationId
+  readonly command: StoredCommandRecord
+}
+
+export interface RecordPendingDecisionResult {
+  readonly decisionVersion: number
+  readonly status: DecisionStatus
+}
+
+export interface CommitAuthorizedDecisionInput {
+  readonly organizationId: OrganizationId
+  readonly command: StoredCommandRecord
+  readonly receiptId: AuthorizationReceiptId
+  readonly verifiedPermission: RepositoryPermissionLevel
+  readonly verifiedPermissionAtMs: number
+  readonly committedAtMs: number
+  readonly webauthnChallengeId?: WebAuthnChallengeId
+  readonly webauthnCredentialId?: WebAuthnCredentialId
+  readonly nextSignCount?: number
+  readonly consumeMcpGrantId?: McpGrantId
+}
+
+export interface CommitAuthorizedDecisionResult {
+  readonly decisionVersion: number
+  readonly status: DecisionStatus
+  readonly receipt: AuthorizationReceipt
+}
+
+export interface ClaimActiveAttemptInput {
+  readonly organizationId: OrganizationId
+  readonly changeRequestKey: ChangeRequestKey
+  readonly attemptId: AttemptId
+  readonly headSha: CommitSha
+  readonly tarballSha256: Sha256Hex
+}
+
+export interface AuthorityStoreShape {
+  readonly getCommand: (input: {
+    readonly organizationId: OrganizationId
+    readonly commandId: CommandId
+  }) => Effect.Effect<
+    Option.Option<StoredCommandRecord>,
+    StoragePersistenceError
+  >
+
+  readonly checkLiveRepoPermission: (input: {
+    readonly organizationId: OrganizationId
+    readonly repositoryNodeId: RepositoryNodeId
+    readonly userId: UserId
+  }) => Effect.Effect<RepoPermissionCheckResult, StoragePersistenceError>
+
+  readonly getWebAuthnChallenge: (input: {
+    readonly organizationId: OrganizationId
+    readonly challengeId: WebAuthnChallengeId
+  }) => Effect.Effect<
+    Option.Option<WebAuthnChallengeRecord>,
+    StoragePersistenceError
+  >
+
+  readonly getWebAuthnProofForChallenge: (input: {
+    readonly organizationId: OrganizationId
+    readonly challengeId: WebAuthnChallengeId
+  }) => Effect.Effect<
+    Option.Option<WebAuthnAssertionProof>,
+    StoragePersistenceError
+  >
+
+  readonly getWebAuthnCredential: (input: {
+    readonly organizationId: OrganizationId
+    readonly userId: UserId
+    readonly credentialId: WebAuthnCredentialId
+  }) => Effect.Effect<
+    Option.Option<StoredWebAuthnCredential>,
+    StoragePersistenceError
+  >
+
+  readonly getMcpGrant: (input: {
+    readonly organizationId: OrganizationId
+    readonly grantId: McpGrantId
+  }) => Effect.Effect<
+    Option.Option<McpDelegatedGrantRecord>,
+    StoragePersistenceError
+  >
+
+  readonly recordPendingDecision: (
+    input: RecordPendingDecisionInput,
+  ) => Effect.Effect<
+    RecordPendingDecisionResult,
+    StaleVersionConflictError | StoragePersistenceError
+  >
+
+  readonly commitAuthorizedDecision: (
+    input: CommitAuthorizedDecisionInput,
+  ) => Effect.Effect<
+    CommitAuthorizedDecisionResult,
+    | AuthorizationDeniedError
+    | StaleVersionConflictError
+    | CommandNotFoundError
+    | StoragePersistenceError
+  >
+
+  readonly claimActiveAttempt: (
+    input: ClaimActiveAttemptInput,
+  ) => Effect.Effect<
+    ActiveAttemptSummary,
+    ActiveAttemptConflictError | StoragePersistenceError
+  >
+
+  readonly getChangeRequestSnapshot: (input: {
+    readonly organizationId: OrganizationId
+    readonly changeRequestKey: ChangeRequestKey
+  }) => Effect.Effect<ChangeRequestSnapshot, StoragePersistenceError>
+}
+
+export class AuthorityStore extends Context.Service<
+  AuthorityStore,
+  AuthorityStoreShape
+>()('@patchplane/core/ports/AuthorityStore') {}

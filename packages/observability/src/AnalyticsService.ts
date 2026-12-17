@@ -19,7 +19,7 @@ import * as Result from 'effect/Result'
 import * as Schema from 'effect/Schema'
 import * as Semaphore from 'effect/Semaphore'
 import * as Str from 'effect/String'
-import type { InterfaceSurface, OrganizationId } from '@patchplane/domain'
+import type { InterfaceSurface, OrganizationId } from '@patchplane/domain/ids'
 import { sanitizeTelemetryRecord } from './Redaction.ts'
 
 export interface BufferedAnalyticsEvent {

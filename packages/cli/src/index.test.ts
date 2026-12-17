@@ -11,7 +11,7 @@ import * as Schema from 'effect/Schema'
 import * as Stdio from 'effect/Stdio'
 import * as Str from 'effect/String'
 import * as Terminal from 'effect/Terminal'
-import { HealthCheckResponse } from '@patchplane/contracts'
+import { HealthCheckResponse } from '@patchplane/contracts/schemas'
 import { runEffectScenario } from '@patchplane/testing'
 import { CLI_VERSION, formatHealthSummary, runPatchplaneCli } from './index.ts'
 
