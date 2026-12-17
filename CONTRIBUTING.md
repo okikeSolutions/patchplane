@@ -1,54 +1,48 @@
-# Contributing to PatchPlane
+# Contributing to Patchplane
 
-Thanks for helping improve PatchPlane.
+Thanks for helping improve Patchplane.
 
 ## Development setup
 
-```bash
-bun install
-bun run patchplane init --profile app --yes
-bun run dev:backend
-bun run dev:client
+```sh
+bun install --frozen-lockfile
+bun run verify:unit
 ```
 
-Use `bun run patchplane env template --surface app` or `--surface githubWebhook` to see required local environment variables. Secrets belong in `.env.local` or deployment secret stores, never in `patchplane.config.json`.
+Put local secrets in `.env.local` (never committed) or deployment secret stores.
 
 ## Before opening a PR
 
-Use the repository gates rather than assembling an ad-hoc command list:
+Run the repository verification gates:
 
-```bash
+```sh
 bun install --frozen-lockfile
-bun run verify:fast
+bun run verify:unit
 bun run verify
 ```
 
-`verify:fast` covers typechecking, linting, the Knip dead-code and dependency
-gate, tests, and the CLI eval. `verify` is the complete non-credentialed gate and additionally validates the production
-client and Cloudflare bundle budgets. GitHub runs `verify` on every pull
-request; a passing local run keeps feedback fast.
+`verify:unit` checks the pinned toolchain, `effect-tsgo` typechecking, type-aware `oxlint`, Knip dead-code analysis, `oxfmt --check`, and unit/DOM tests. `verify` adds architecture and integration tests.
 
-Use [docs/philosophy.md](./docs/philosophy.md) for product and developer-experience
-decision principles, [AGENTS.md](./AGENTS.md) for the contribution protocol,
-[docs/effect-boundaries.md](./docs/effect-boundaries.md) for the enforced
-Effect-native coding convention, and [REVIEW.md](./REVIEW.md) for
-Patchplane-specific trust-boundary checks.
+Read:
+
+- [AGENTS.md](./AGENTS.md) for the V2 contribution and architecture protocol,
+- [docs/v2-migration-spec.md](./docs/v2-migration-spec.md) for product and interface parity contracts,
+- [docs/v2-security-design-reference-2026-11-22.md](./docs/v2-security-design-reference-2026-11-22.md) for normative security controls,
+- [docs/v2-effect-boundaries.md](./docs/v2-effect-boundaries.md) for enforced Effect-native and `effect/ui` rules,
+- [docs/philosophy.md](./docs/philosophy.md) for product decision principles, and
+- [REVIEW.md](./REVIEW.md) for the PR risk checklist.
 
 ## Project boundaries
 
-- Keep provider SDKs in `packages/plugins` or app/server entrypoints.
-- Keep `packages/core` provider-agnostic.
-- Keep user-visible non-secret config in `patchplane.config.json`.
-- Keep generated local state under `.patchplane/`.
-- Keep orchestration Effect-native; register and experimentally verify every
-  unavoidable Promise/framework bridge in `docs/effect-boundaries.md`.
-- Do not add new environment variables unless they are truly required secrets or deployment inputs.
+- Keep `packages/core` 100% vendor-agnostic (no cloud, Alchemy, or provider SDK imports).
+- Keep provider implementations in `packages/plugins` and Alchemy deployment composition in `apps/infra`.
+- Keep orchestration Effect-native; register and test every unavoidable Promise bridge under [docs/v2-effect-boundaries.md](./docs/v2-effect-boundaries.md).
+- Do not introduce new environment variables unless they are genuinely required secrets or deployment inputs.
 
 ## Pull requests
 
 Please include:
 
-- a short summary,
-- test/validation output,
-- screenshots for UI changes when useful,
-- notes for any config or migration impact.
+- a concise summary,
+- validation commands and results,
+- notes on any schema, migration, or security-boundary impact.

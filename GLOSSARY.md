@@ -45,7 +45,7 @@ A Patchplane-owned standalone web inbox of verification-related requests that ne
 _Avoid_: Agent transcript, execution log, embedded host inbox
 
 **Verification Extension**:
-A versioned customization of verification. In V2, untrusted project extensions cover repository-versioned checks and agent configurations pinned by Git SHA; workflow engines, execution providers, and event listeners remain trusted platform-deployed plugins. Custom evidence renderers are deferred to V3+. Extensions operate within platform-enforced authority, approved requirements, resource ceilings, and evidence-integrity rules, and cannot grant themselves additional authority.
+A versioned customization of verification. In V2, untrusted project extensions cover repository-versioned checks and agent configurations resolved strictly from the default branch (falling back to merge-base only if absent; default branch wins) or an explicitly approved extension version—never the PR head SHA; workflow engines, execution providers, and event listeners remain trusted platform-deployed plugins. Custom evidence renderers are deferred to V3+. Extensions operate within platform-enforced authority, approved requirements, resource ceilings, and evidence-integrity rules, and cannot grant themselves additional authority.
 _Avoid_: Self-authorizing agent
 
 **Approval Policy**:

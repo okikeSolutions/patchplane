@@ -2,8 +2,8 @@ import { BunRuntime, BunServices } from '@effect/platform-bun'
 import { Effect, Path } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 
-const EXPECTED_EFFECT_TSGO_VERSION = '0.73.2'
-const EXPECTED_TSRS_VERSION = '7.1.0-beta.tsrs3'
+const EXPECTED_EFFECT_TSGO_VERSION = '0.78.0'
+const EXPECTED_TSRS_VERSION = '7.1.0-rc.3'
 const ROOT_URL = new URL('..', import.meta.url)
 
 const program = Effect.gen(function* () {

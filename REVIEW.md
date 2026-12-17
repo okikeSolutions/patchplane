@@ -1,101 +1,48 @@
-# Patchplane review guide
+# Patchplane V2 review guide
 
-Use this as a risk-based checklist. The goal is evidence proportionate to the
-change, not a ritual of running unrelated credentialed checks.
+Use this as a risk-based checklist alongside [docs/v2-security-design-reference-2026-11-22.md](./docs/v2-security-design-reference-2026-11-22.md). The goal is evidence proportionate to the change, not a ritual of running unrelated credentialed checks.
 
 ## Every change
 
-- The change has a clear owner boundary and does not introduce forbidden imports.
+- The change respects package boundaries (`packages/core` has zero cloud/Alchemy/provider SDK imports; `@alchemy.run/ai` `AI.Sandboxes` is never imported).
 - Types, schemas, and errors remain Patchplane-owned at service boundaries.
-- Tests cover the behavior being changed; a regression is encoded when possible.
-- `bun run verify` passes, including production-build and bundle budgets.
-- Configuration, documentation, and acceptance claims match the implementation.
+- Tests cover the behavior being changed; negative security tests and regressions are encoded at the lowest useful layer.
+- `bun run verify` passes cleanly.
+- Documentation, ADRs, and acceptance claims match the implementation.
 - The diff contains no secrets, generated local state, logs, or temporary files.
 
 ## Product and developer experience
 
-Use [`docs/philosophy.md`](./docs/philosophy.md) as the decision framework. For
-changes that affect a user journey, interface, public contract, or product
-claim, confirm the relevant points:
+Use [docs/philosophy.md](./docs/philosophy.md) as the decision framework:
 
-- The change makes evidence understandable without requiring knowledge of
-  Patchplane's providers or internal architecture.
-- The path to a first credible Patch Report has not gained an unnecessary step;
-  any added friction has a clear trust, security, or user-value reason.
-- Documentation and the acceptance matrix change with the behavior or claim.
-- Failure remains safe, recoverable, visible, and free of leaked resources or
-  duplicate publication.
-- User-visible schemas, states, errors, and replay behavior remain predictable;
-  compatibility or migration impact is documented when needed.
-- User-facing performance is measured at the relevant layer and remains within
-  its budget on realistic hardware and network assumptions.
-- Copy, status, accessibility, hashes, evidence links, and decision attribution
-  cannot imply more trust than the persisted evidence supports.
-- A repeated finding or operator step has been encoded as a type, check, test,
-  CI gate, script, or colocated instruction whenever it is mechanically safe.
+- Evidence is understandable at handoff without reopening agent conversations or knowing Patchplane's internal architecture.
+- Any added friction has a clear trust, security, or user-value reason.
+- Failure remains safe, recoverable, visible, and free of leaked sandboxes or duplicate forge publication.
+- Copy, status, hashes, evidence links, and decision attribution never imply more trust than persisted evidence supports (missing, failed, blocked, stale, expired, and `tampered` remain distinct).
+- Repeated findings are encoded mechanically as types, lint rules, architecture tests, or CI gates.
 
-For onboarding work, record the steps and elapsed time to the first Patch
-Report. For performance-sensitive work, record the before/after metric rather
-than relying on subjective impressions.
+## Trust, authority, and multi-tenant isolation
 
-## Trust, security, and provider changes
+- External inputs (browser requests, webhooks, sandbox output, Stage-2 runner outputs) are verified and decoded into Patchplane-owned schemas before entering core workflows.
+- `ChangeRequestEntity` (immutable composite key `${workosOrgId}:${installationId}:${repoNodeId}:${prNumber}`) is the sole command path; edge handlers pass reference IDs only (zero credentials or raw untrusted text in RPC headers/payloads), and `AuthorityService` re-verifies tenant and live repository authority inside the entity.
+- No human-attested category (requirement approval, waiver, extension activation, policy/budget/egress change, MCP grant issuance, Derived Check Challenge, `check_promotion`) can complete on a bearer credential alone; confirmation requires WebAuthn (`userVerification: "required"`, single-use challenge bound to command digest, WYSIWYS diff from Postgres).
+- MCP routes authenticate in outer `HttpRouter.middleware` (covering `initialize` and `DELETE`) with `Authorization: Bearer` only and `allowedOrigins: []`; grants are Postgres-backed and restricted to allowlisted non-acceptance config keys.
+- Postgres connections use a least-privilege app role with `FORCE ROW LEVEL SECURITY`, transaction-scoped `SET LOCAL`, `sslmode: "verify-full"`, and Hyperdrive `caching: { disabled: true }`.
 
-- External input is verified and decoded before it enters core workflows.
-- Authorization occurs at the server/control-plane boundary and uses the
-  authenticated workspace and actor, not client-supplied identifiers.
-- Provider SDK objects and raw provider payloads do not cross into core or UI
-  state. Core receives Patchplane-owned contracts.
-- Sandbox input contains no long-lived control-plane credentials. Sandbox output
-  is treated as untrusted until normalized and evidenced.
-- Telemetry and analytics contain no raw code, diffs, secrets, or evidence
-  payloads, and never become workflow truth.
+## Hostile execution, verifier independence, and cleanup
 
-## Workflow, evidence, and publication changes
+- Repo-versioned extensions resolve strictly from the default branch (never PR head).
+- Source trees are fetched outside sandboxes with zero forge tokens entering sandboxes; archive validation rejects symlinks, hardlinks, device/FIFO entries, absolute paths, and `..` traversal.
+- Phase-1 check intents/oracles freeze before Phase-2 adaptation; execution runs with canary tamper detection, supervisor result channel, and default-deny egress (`networkBlockAll: true` during test execution).
+- Cleanup confirms deletion against raw provider state (`destroyed` or post-delete `NotFound`, never `"destroying"`), reconciles leaks by owner/attempt labels with no snapshot filter, and quarantines failed cleanups in the Decision Inbox.
+- Budgets are enforced per change request plus rolling org/installation caps; untrusted fork/first-time PRs are default-deny for auto-execution.
 
-- The patch remains untrusted until execution, evidence, review, and policy
-  preconditions are satisfied.
-- Evidence artifacts retain their hash, storage reference, and provenance link.
-- Retries are idempotent and cannot duplicate GitHub publication.
-- Cancellation, failure, and cleanup leave an understandable timeline and do
-  not leak a sandbox or credentials.
-- A user-facing Patch Report still answers: what changed, what ran, what passed
-  or failed, what evidence exists, and what decision was made.
+## Client UI, artifacts, and telemetry
 
-## Client, Worker, and infrastructure changes
-
-- Server-only modules and secrets do not appear in the client bundle.
-- The client never accepts raw sandbox, session, or command identifiers as an
-  authority boundary.
-- UI copy does not imply a verification result that the system cannot prove.
-- Infrastructure changes remain in `apps/infra`; runtime code does not import
-  provisioning APIs.
-- Cloudflare/Worker route changes have focused tests and, when appropriate, a
-  scheduled or release-time credentialed smoke result.
+- Pure `effect/ui` views enforce strict nonce-based CSP, `https:`-only URL allowlists on untrusted links/images, hostile bidi/ANSI neutralization, and no untrusted data in `attrs()`/`.style()`.
+- Raw R2 artifacts serve strictly from a separate sandboxed registrable domain (different eTLD+1) with `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, and `CSP: sandbox; default-src 'none'`.
+- All tokens, virtual keys, and presigned URLs use `Redacted<string>`; OpenTelemetry spans, logs, and persisted workflow/queue error encodings pass the secret-pattern scanner (including `mcp.session.id`).
 
 ## Validation record
 
-PRs should state the commands run, their results, and why any relevant live
-check was not run. A failed automation is a release blocker until it is fixed,
-explicitly quarantined with an owner and expiry, or removed because the policy
-it enforced is obsolete.
-
-### 2026-08-01 hosted trust-loop validation
-
-- `bun run verify`: passed, including the production build, exact server-function
-  manifest gate, and client/server bundle budgets.
-- `oxfmt --check` passed for all changed/untracked files. The repository-wide
-  `bun run format:check` remains red on 233 pre-existing unrelated files,
-  including vendored template sources; this closeout did not rewrite that
-  unrelated baseline.
-- Focused client, backend, core, plugin, architecture, typecheck, and lint gates
-  passed while fixing the live findings.
-- Dev Convex functions and the matching Alchemy `dev` stack were deployed.
-- Workflow `ms72wz64cez5rvasvwqgh06f998bmqk1` on temporary PR 162 reached
-  `reviewed` with exact incoming base/head evidence. A real WorkOS session
-  recorded approved decision `qs73pz54xp5rz6f6f02qhe1k9x8bm9mp`.
-- Post-decision smoke read back exactly one issue comment (`5153551846`) and
-  exact-head check run (`91422122247`). Provider replay preserved both IDs and
-  reported `externalIdsUnchanged: true`; the operator confirmed the final
-  Approved/2-published UI state.
-- This evidence closes authenticated decision/publication acceptance only. A
-  live authenticated rerun and multi-environment acceptance remain open.
+PRs should state the commands run, their results, and why any relevant credentialed check was or was not run. A failed automated gate is a release blocker until fixed.

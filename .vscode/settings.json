@@ -1,0 +1,6 @@
+{
+  "js/ts.experimental.useTsgo": true,
+  "js/ts.tsdk.promptToUseWorkspaceVersion": true,
+  "oxc.lint.run": "onType",
+  "oxc.typeAware": true
+}
