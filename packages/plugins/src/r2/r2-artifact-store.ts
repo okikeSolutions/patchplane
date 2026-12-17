@@ -22,8 +22,10 @@ const maxArtifactBytesForKey = (artifactKey: string): number =>
 
 export interface R2ArtifactObjectPort<E = unknown> {
   readonly size?: number | undefined
-  // oxlint-disable-next-line effecttsgo/lazy-effect -- Matches Cloudflare.R2.ObjectBody.bytes() method signature
+  /* oxlint-disable effecttsgo/lazy-effect -- Matches Cloudflare.R2.ObjectBody.bytes() method signature */
+  // @effect-diagnostics-next-line lazyEffect:off
   readonly bytes: () => Effect.Effect<Uint8Array, E>
+  /* oxlint-enable effecttsgo/lazy-effect */
 }
 
 export interface R2ArtifactBucketPort<

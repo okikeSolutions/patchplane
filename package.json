@@ -7,10 +7,11 @@
   ],
   "type": "module",
   "scripts": {
+    "prepare": "effect-tsgo patch --no-typescript --tsrs --oxlint",
     "check:toolchain": "bun scripts/check-toolchain.ts",
-    "typecheck": "effect-tsgo tsrs@7.1.0-beta.tsrs3 --noEmit -p tsconfig.json",
-    "lint": "effect-tsgo --tsrs-lint=7.1.0-beta.tsrs3 oxlint --type-aware --tsconfig tsconfig.json",
-    "lint:fix": "effect-tsgo --tsrs-lint=7.1.0-beta.tsrs3 oxlint --type-aware --tsconfig tsconfig.json --fix",
+    "typecheck": "effect-tsgo tsrs@7.1.0-rc.3 --noEmit -p tsconfig.json",
+    "lint": "effect-tsgo --tsrs-lint=7.1.0-rc.3 oxlint --type-aware --tsconfig tsconfig.json",
+    "lint:fix": "effect-tsgo --tsrs-lint=7.1.0-rc.3 oxlint --type-aware --tsconfig tsconfig.json --fix",
     "fmt": "oxfmt .",
     "fmt:check": "oxfmt --check .",
     "knip": "knip",
@@ -32,7 +33,7 @@
   },
   "devDependencies": {
     "@effect/platform-bun": "4.1.5",
-    "@effect/tsgo": "0.73.2",
+    "@effect/tsgo": "0.78.0",
     "@effect/vitest": "4.1.5",
     "@types/bun": "1.4.4",
     "@types/node": "24.10.1",
@@ -40,8 +41,8 @@
     "knip": "6.48.0",
     "oxc-parser": "0.123.0",
     "oxfmt": "0.79.0",
-    "oxlint": "1.94.0",
-    "tsrs": "7.1.0-beta.tsrs3",
+    "oxlint": "1.97.0",
+    "tsrs": "7.1.0-rc.3",
     "vitest": "5.1.1"
   },
   "engines": {

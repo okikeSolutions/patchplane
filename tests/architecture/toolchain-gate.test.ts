@@ -30,13 +30,13 @@ const runEffectTsgo = (args: ReadonlyArray<string>) =>
     )
   })
 
-describe('V2 published tsrs3 toolchain and lint gates', () => {
+describe('V2 published tsrs toolchain and lint gates', () => {
   it.live(
-    'rejects a discarded Effect with an Effect compiler diagnostic under tsrs3',
+    'rejects a discarded Effect with an Effect compiler diagnostic under tsrs',
     () =>
       Effect.gen(function* () {
         const result = yield* runEffectTsgo([
-          'tsrs@7.1.0-beta.tsrs3',
+          'tsrs@7.1.0-rc.3',
           '--noEmit',
           '-p',
           'tests/fixtures/tsconfig.json',
@@ -51,7 +51,7 @@ describe('V2 published tsrs3 toolchain and lint gates', () => {
     () =>
       Effect.gen(function* () {
         const result = yield* runEffectTsgo([
-          '--tsrs-lint=7.1.0-beta.tsrs3',
+          '--tsrs-lint=7.1.0-rc.3',
           'oxlint',
           '--type-aware',
           '--tsconfig',

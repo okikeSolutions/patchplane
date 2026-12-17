@@ -1,6 +1,13 @@
 {
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "extends": ["./node_modules/@effect/tsgo/oxlint-presets/recommended.json"],
+  "$schema": "./node_modules/@effect/tsgo/oxlint-schema.json",
+  "extends": [
+    "./node_modules/@effect/tsgo/oxlint-presets/correctness.json",
+    "./node_modules/@effect/tsgo/oxlint-presets/antipattern.json",
+    "./node_modules/@effect/tsgo/oxlint-presets/effect-native.json",
+    "./node_modules/@effect/tsgo/oxlint-presets/style.json",
+    "./node_modules/@effect/tsgo/oxlint-presets/maintainers.json",
+    "./node_modules/@effect/tsgo/oxlint-presets/strict.json"
+  ],
   "options": {
     "typeAware": true
   },
@@ -12,13 +19,6 @@
   "jsPlugins": ["./scripts/oxlint/patchplane-plugin.mjs"],
   "rules": {
     "typescript/no-floating-promises": "error",
-    "effecttsgo/floating-effect": "error",
-    "effecttsgo/floating-effect-in-vitest": "error",
-    "effecttsgo/missing-effect-context": "error",
-    "effecttsgo/missing-effect-error": "error",
-    "effecttsgo/missing-return-yield-star": "error",
-    "effecttsgo/class-self-mismatch": "error",
-    "effecttsgo/unstable-api-usage": "off",
     "eslint/no-underscore-dangle": ["error", { "allow": ["_tag"] }],
     "patchplane/no-unregistered-promise-boundary": "error",
     "patchplane/no-detached-effect-fork": "error",
