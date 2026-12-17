@@ -2,6 +2,11 @@ import { defineConfig } from 'vitest/config'
 
 export default defineConfig({
   test: {
+    pool: 'threads',
+    isolate: false,
+    maxWorkers: 5,
+    injectCjsGlobals: false,
+    disableConsoleIntercept: true,
     projects: [
       {
         test: {

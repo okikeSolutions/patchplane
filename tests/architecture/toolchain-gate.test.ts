@@ -1,12 +1,31 @@
 import { BunServices } from '@effect/platform-bun'
 import { describe, expect, layer } from '@effect/vitest'
 import * as Arr from 'effect/Array'
+import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
 import * as Path from 'effect/Path'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 import * as Stream from 'effect/Stream'
 import { runEffectScenario } from '@patchplane/testing'
 import { getRepoRoot } from './architecture-files.ts'
+
+interface ProcessCheckResult {
+  readonly status: number
+  readonly output: string
+}
+
+interface ToolchainGateResultsShape {
+  readonly tsrsResult: ProcessCheckResult
+  readonly oxlintResult: ProcessCheckResult
+}
+
+class ToolchainGateResults extends Context.Service<
+  ToolchainGateResults,
+  ToolchainGateResultsShape
+>()(
+  'patchplane-monorepo/tests/architecture/toolchain-gate.test/ToolchainGateResults',
+) {}
 
 const runEffectTsgo = (args: ReadonlyArray<string>) =>
   Effect.gen(function* () {
@@ -34,26 +53,47 @@ const runEffectTsgo = (args: ReadonlyArray<string>) =>
     )
   })
 
+const ToolchainGateResultsLayer = Layer.effect(
+  ToolchainGateResults,
+  Effect.all(
+    {
+      tsrsResult: runEffectTsgo([
+        'tsrs@7.1.0-rc.3',
+        '--noEmit',
+        '-p',
+        'tests/fixtures/tsconfig.json',
+      ]),
+      oxlintResult: runEffectTsgo([
+        '--tsrs-lint=7.1.0-rc.3',
+        'oxlint',
+        '--type-aware',
+        '--tsconfig',
+        'tests/fixtures/tsconfig.json',
+        '-c',
+        'tests/fixtures/oxlint-fixture-config.json',
+        'tests/fixtures/negative-lint.ts',
+        'tests/fixtures/negative-unit-test.test.ts',
+      ]),
+    },
+    { concurrency: 'unbounded' },
+  ),
+).pipe(Layer.provide(BunServices.layer))
+
 describe('Phase 0 Effect LSP + tsrs + Oxlint Toolchain Gate Scenarios', () => {
-  layer(BunServices.layer)((it) => {
+  layer(ToolchainGateResultsLayer)((it) => {
     it.effect(
       'Given a negative fixture containing a discarded Effect, When tsrs@7.1.0-rc.3 typechecks it via effect-tsgo, Then typechecking exits non-zero with TS377001',
       () =>
         runEffectScenario(({ given, when, then }) =>
           Effect.gen(function* () {
-            const tsconfigPath = yield* given(
-              'the negative floating-Effect tsconfig fixture',
-              Effect.succeed('tests/fixtures/tsconfig.json'),
+            const results = yield* given(
+              'the negative floating-Effect tsconfig fixture run via effect-tsgo',
+              ToolchainGateResults,
             )
 
             const result = yield* when(
-              'effect-tsgo runs tsrs@7.1.0-rc.3 --noEmit against the fixture',
-              runEffectTsgo([
-                'tsrs@7.1.0-rc.3',
-                '--noEmit',
-                '-p',
-                tsconfigPath,
-              ]),
+              'tsrs@7.1.0-rc.3 typecheck output is inspected',
+              Effect.succeed(results.tsrsResult),
             )
 
             yield* then(
@@ -72,27 +112,14 @@ describe('Phase 0 Effect LSP + tsrs + Oxlint Toolchain Gate Scenarios', () => {
       () =>
         runEffectScenario(({ given, when, then }) =>
           Effect.gen(function* () {
-            const fixture = yield* given(
-              'the negative production lint fixture and fixture Oxlint config',
-              Effect.succeed({
-                tsconfig: 'tests/fixtures/tsconfig.json',
-                oxlintConfig: 'tests/fixtures/oxlint-fixture-config.json',
-                target: 'tests/fixtures/negative-lint.ts',
-              }),
+            const results = yield* given(
+              'the negative production lint fixture evaluated by type-aware Oxlint',
+              ToolchainGateResults,
             )
 
             const result = yield* when(
-              'effect-tsgo runs type-aware Oxlint against the negative production fixture',
-              runEffectTsgo([
-                '--tsrs-lint=7.1.0-rc.3',
-                'oxlint',
-                '--type-aware',
-                '--tsconfig',
-                fixture.tsconfig,
-                '-c',
-                fixture.oxlintConfig,
-                fixture.target,
-              ]),
+              'Oxlint diagnostics for negative-lint.ts are inspected',
+              Effect.succeed(results.oxlintResult),
             )
 
             yield* then(
@@ -129,27 +156,14 @@ describe('Phase 0 Effect LSP + tsrs + Oxlint Toolchain Gate Scenarios', () => {
       () =>
         runEffectScenario(({ given, when, then }) =>
           Effect.gen(function* () {
-            const fixture = yield* given(
-              'the negative test-standard fixture file',
-              Effect.succeed({
-                tsconfig: 'tests/fixtures/tsconfig.json',
-                oxlintConfig: 'tests/fixtures/oxlint-fixture-config.json',
-                target: 'tests/fixtures/negative-unit-test.test.ts',
-              }),
+            const results = yield* given(
+              'the negative test-standard fixture evaluated by type-aware Oxlint',
+              ToolchainGateResults,
             )
 
             const result = yield* when(
-              'effect-tsgo runs type-aware Oxlint against the banned unit test fixture',
-              runEffectTsgo([
-                '--tsrs-lint=7.1.0-rc.3',
-                'oxlint',
-                '--type-aware',
-                '--tsconfig',
-                fixture.tsconfig,
-                '-c',
-                fixture.oxlintConfig,
-                fixture.target,
-              ]),
+              'Oxlint diagnostics for negative-unit-test.test.ts are inspected',
+              Effect.succeed(results.oxlintResult),
             )
 
             yield* then(

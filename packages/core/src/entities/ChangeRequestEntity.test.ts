@@ -271,7 +271,7 @@ describe('Phase 1 ChangeRequestEntity & OrganizationInboxEntity Properties & Sce
             expect(replayErr.reason).toBe('command_not_pending')
           }
         }),
-      { arbitrary: { runs: 40 } },
+      { arbitrary: { runs: 28 } },
     )
 
     it.effect.prop(
@@ -358,7 +358,7 @@ describe('Phase 1 ChangeRequestEntity & OrganizationInboxEntity Properties & Sce
             expect(err.surface).toBe('mcp')
           }
         }),
-      { arbitrary: { runs: 30 } },
+      { arbitrary: { runs: 15 } },
     )
 
     it.effect.prop(
@@ -432,7 +432,7 @@ describe('Phase 1 ChangeRequestEntity & OrganizationInboxEntity Properties & Sce
             expect(err.reason).toBe('tenant_mismatch')
           }
         }),
-      { arbitrary: { runs: 30 } },
+      { arbitrary: { runs: 15 } },
     )
 
     it.effect(

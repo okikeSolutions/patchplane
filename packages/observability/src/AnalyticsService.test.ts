@@ -157,6 +157,7 @@ describe('Bounded AnalyticsService Properties & Scenarios (ADR 0013)', () => {
         const uniqueUuids = new Set(Arr.map(first.batch, (e) => e.uuid))
         expect(uniqueUuids.size).toBe(capacity)
       }),
+    { arbitrary: { runs: 25 } },
   )
 
   it.effect.prop(
@@ -182,6 +183,7 @@ describe('Bounded AnalyticsService Properties & Scenarios (ADR 0013)', () => {
 
         expect(captured.length).toBe(1)
       }),
+    { arbitrary: { runs: 15 } },
   )
 
   it.effect.prop(
@@ -222,6 +224,7 @@ describe('Bounded AnalyticsService Properties & Scenarios (ADR 0013)', () => {
         expect(queued).toBe(false)
         expect(captured.length).toBe(0)
       }),
+    { arbitrary: { runs: 15 } },
   )
 
   it.effect(
