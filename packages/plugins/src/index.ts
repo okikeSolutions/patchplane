@@ -1,50 +1,25 @@
-import type { PgClient } from '@effect/sql-pg'
+import { describeCommandRef } from '@patchplane/core'
+import type { ChangeRequestCommandRef } from '@patchplane/contracts'
+import type { InterfaceSurface } from '@patchplane/domain'
+import { AnalyticsServiceNoopLayer } from '@patchplane/observability'
+import * as Effect from 'effect/Effect'
 
-export {
-  makeDaytonaSandboxProviderLayer,
-  type DaytonaCreateSandboxPort,
-  type DaytonaListedSandboxPort,
-  type DaytonaSandboxExecPort,
-} from './daytona/daytona-sandbox-provider'
-export {
-  DEFAULT_GITHUB_INSTANCE_ID,
-  GITHUB_APP_CAPABILITIES,
-  GITHUB_FORGE_PROVIDER_ID,
-  type GitHubAppApiPort,
-  makeGitHubAppForgeAdapterLayer,
-} from './github/github-app-forge-adapter'
-export {
-  GITHUB_ACTIONS_KVM_PROVIDER_ID,
-  GITHUB_ACTIONS_KVM_WORKFLOW_FILE,
-  makeGitHubActionsKvmDeviceAdapterLayer,
-  type GitHubActionsKvmDispatchPayload,
-  type GitHubActionsKvmRawResult,
-  type GitHubActionsKvmRunnerPort,
-} from './github/github-actions-kvm-device-adapter'
-export { PostgresAcceptanceStoreLayer } from './postgres/acceptance-store-pg'
-export { PostgresAndroidVerificationStoreLayer } from './postgres/android-verification-store-pg'
-export { PostgresAuthorityStoreLayer } from './postgres/authority-store-pg'
-export {
-  applySqlMigrations,
-  DEFAULT_POSTGRES_MIGRATIONS_DIR,
-  loadSqlMigrations,
-  splitSqlStatements,
-  type SqlMigrationFile,
-} from './postgres/migrator'
-export { PostgresSandboxLifecycleStoreLayer } from './postgres/sandbox-lifecycle-store-pg'
-export {
-  makePostgresSingleStoreClusterLayer,
-  makePostgresSqlLayer,
-  type PostgresSingleStoreConfig,
-} from './postgres/workflow-runtime'
-export {
-  makeR2ArtifactStoreLayer,
-  type R2ArtifactBucketPort,
-  type R2ArtifactObjectPort,
-} from './r2/r2-artifact-store'
-export {
-  makeWorkOsAuthProviderLayer,
-  type WorkOsAuthPort,
-} from './workos/workos-auth-provider'
+/**
+ * Phase-0 plugin boundary seam.
+ * Phase 1–5 wire `@effect/sql-pg`, GitHub App, WorkOS, R2/S3, Daytona/E2B `CreateSandbox`,
+ * Stage-2 KVM, and OTLP exporters behind `@patchplane/core` service ports here.
+ */
+export const PLUGIN_BOUNDARY_VERSION = '2.0.0-phase0' as const
 
-export type PostgresClientConfig = PgClient.PgClientConfig
+export const defaultTelemetryPluginLayer = AnalyticsServiceNoopLayer
+
+export const inspectPluginCommandRef = (
+  ref: ChangeRequestCommandRef,
+): Effect.Effect<{
+  readonly summary: string
+  readonly surface: InterfaceSurface
+}> =>
+  Effect.map(describeCommandRef(ref), (summary) => ({
+    summary,
+    surface: ref.surface,
+  }))

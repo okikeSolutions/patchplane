@@ -1,0 +1,13 @@
+{
+  "name": "@patchplane/observability",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@patchplane/domain": "workspace:*",
+    "effect": "4.2.1"
+  }
+}

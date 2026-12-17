@@ -1,0 +1,17 @@
+{
+  "name": "@patchplane/worker",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@patchplane/contracts": "workspace:*",
+    "@patchplane/core": "workspace:*",
+    "@patchplane/domain": "workspace:*",
+    "@patchplane/observability": "workspace:*",
+    "@patchplane/plugins": "workspace:*",
+    "effect": "4.2.1"
+  }
+}
