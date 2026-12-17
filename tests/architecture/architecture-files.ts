@@ -1,130 +1,94 @@
 import { BunFileSystem, BunPath } from '@effect/platform-bun'
-import { Effect, FileSystem, Layer, Path } from 'effect'
+import * as Arr from 'effect/Array'
+import * as Effect from 'effect/Effect'
+import * as FileSystem from 'effect/FileSystem'
+import * as Layer from 'effect/Layer'
+import * as Order from 'effect/Order'
+import * as Path from 'effect/Path'
+import type { PlatformError } from 'effect/PlatformError'
+import * as Str from 'effect/String'
 import { parseSync } from 'oxc-parser'
 
-const IGNORED_DIRS = new Set([
-  '.git',
-  '.alchemy',
-  'dist',
-  'node_modules',
-  'fixtures',
-])
+const ROOT_URL = new URL('../..', import.meta.url)
 
-const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.cts'])
-
-const REPO_ROOT_URL = new URL('../..', import.meta.url)
-
-export const ArchitecturePlatformLayer = Layer.merge(
+/** @stability unstable */
+export const ArchitecturePlatformLayer = Layer.mergeAll(
   BunFileSystem.layer,
   BunPath.layer,
 )
 
+/** @stability unstable */
 export const getRepoRoot = Effect.gen(function* () {
   const path = yield* Path.Path
-  return path.resolve(yield* path.fromFileUrl(REPO_ROOT_URL))
+  const urlPath = yield* path.fromFileUrl(ROOT_URL)
+  return path.resolve(urlPath)
 })
 
-function toPosix(filePath: string): string {
-  return filePath.split('\\').join('/')
-}
-
-export const readRepoFile = (repoRelativePath: string) =>
+/** @stability unstable */
+export const readRepoFile = (relPath: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const root = yield* getRepoRoot
-    return yield* fs.readFileString(path.resolve(root, repoRelativePath))
+    return yield* fs.readFileString(path.join(root, relPath))
   })
 
-export const repoFileExists = (repoRelativePath: string) =>
+const walkDir = (
+  absDir: string,
+  root: string,
+): Effect.Effect<
+  ReadonlyArray<string>,
+  PlatformError,
+  FileSystem.FileSystem | Path.Path
+> =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
-    const root = yield* getRepoRoot
-    return yield* fs.exists(path.resolve(root, repoRelativePath))
-  })
-
-export const listSourceFiles = (directory: string) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const path = yield* Path.Path
-    const root = yield* getRepoRoot
-    const start = path.resolve(root, directory)
-    const results: Array<string> = []
-
-    const walk = (
-      current: string,
-    ): Effect.Effect<
-      void,
-      FileSystem.FileSystem['stat'] extends (
-        ...args: never[]
-      ) => Effect.Effect<unknown, infer E>
-        ? E
-        : never
-    > =>
-      Effect.gen(function* () {
-        const entries = yield* fs.readDirectory(current)
-        for (const entry of entries) {
-          if (IGNORED_DIRS.has(entry)) continue
-          const absolute = path.join(current, entry)
-          const info = yield* fs.stat(absolute)
-          if (info.type === 'Directory') {
-            yield* walk(absolute)
-            continue
-          }
-          if (info.type !== 'File') continue
-          const dot = entry.lastIndexOf('.')
-          if (dot !== -1 && SOURCE_EXTENSIONS.has(entry.slice(dot))) {
-            results.push(toPosix(path.relative(root, absolute)))
-          }
-        }
-      })
-
-    yield* walk(start)
-    return results.toSorted()
-  })
-
-export function isProductionSourceFile(repoRelativePath: string): boolean {
-  return (
-    !repoRelativePath.endsWith('.test.ts') &&
-    !repoRelativePath.endsWith('.test.tsx') &&
-    !repoRelativePath.endsWith('.spec.ts') &&
-    !repoRelativePath.endsWith('.spec.tsx') &&
-    !repoRelativePath.endsWith('.d.ts') &&
-    !repoRelativePath.includes('/test/')
-  )
-}
-
-export function parseAst(repoRelativePath: string, source: string) {
-  return parseSync(repoRelativePath, source, {
-    sourceType: 'module',
-  })
-}
-
-export function extractImportSpecifiers(
-  repoRelativePath: string,
-  source: string,
-): ReadonlyArray<string> {
-  const parsed = parseAst(repoRelativePath, source)
-  const specifiers: string[] = []
-
-  for (const imp of parsed.module.staticImports) {
-    specifiers.push(imp.moduleRequest.value)
-  }
-  for (const exp of parsed.module.staticExports) {
-    for (const entry of exp.entries) {
-      if (entry.moduleRequest !== null) {
-        specifiers.push(entry.moduleRequest.value)
+    const exists = yield* fs.exists(absDir)
+    if (!exists) return []
+    const entries = yield* fs.readDirectory(absDir)
+    const files: Array<string> = []
+    for (const entry of entries) {
+      if (
+        entry === 'node_modules' ||
+        entry === 'dist' ||
+        entry === '.alchemy'
+      ) {
+        continue
+      }
+      const full = path.join(absDir, entry)
+      const info = yield* fs.stat(full)
+      if (info.type === 'Directory') {
+        const nested = yield* walkDir(full, root)
+        files.push(...nested)
+      } else if (
+        info.type === 'File' &&
+        (Str.endsWith('.ts')(entry) || Str.endsWith('.tsx')(entry))
+      ) {
+        files.push(Str.replaceAll('\\', '/')(path.relative(root, full)))
       }
     }
-  }
-  for (const dyn of parsed.module.dynamicImports) {
-    const raw = source.slice(dyn.moduleRequest.start, dyn.moduleRequest.end)
-    const stripped = raw.replace(/^['"]|['"]$/g, '')
-    if (stripped.length > 0) {
-      specifiers.push(stripped)
-    }
-  }
+    return files
+  })
 
-  return specifiers
-}
+/** @stability unstable */
+export const listWorkspaceSourceFiles = Effect.gen(function* () {
+  const path = yield* Path.Path
+  const root = yield* getRepoRoot
+  const [pkgFiles, appFiles] = yield* Effect.all(
+    [
+      walkDir(path.join(root, 'packages'), root),
+      walkDir(path.join(root, 'apps'), root),
+    ],
+    { concurrency: 2 },
+  )
+  return Arr.sort([...pkgFiles, ...appFiles], Order.String)
+})
+
+export const isProductionSourceFile = (relPath: string): boolean =>
+  !Str.endsWith('.test.ts')(relPath) && !Str.endsWith('.test.tsx')(relPath)
+
+export const parseSourceAst = (input: {
+  readonly file: string
+  readonly source: string
+}) => parseSync(input.file, input.source)

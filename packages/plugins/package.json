@@ -1,15 +1,16 @@
 {
   "name": "@patchplane/plugins",
-  "version": "0.1.0",
+  "version": "0.0.1",
   "private": true,
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@effect/sql-pg": "4.1.5",
+    "@patchplane/contracts": "workspace:*",
     "@patchplane/core": "workspace:*",
     "@patchplane/domain": "workspace:*",
-    "effect": "4.1.5"
+    "@patchplane/observability": "workspace:*",
+    "effect": "4.2.1"
   }
 }
