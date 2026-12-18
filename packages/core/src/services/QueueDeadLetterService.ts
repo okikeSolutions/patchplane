@@ -17,6 +17,7 @@ import {
   OrganizationId,
   QueueEntryId,
 } from '@patchplane/domain/ids'
+import { reportDefectIfConfigured } from '@patchplane/observability/DefectReporter'
 import { recordQueueDeadLettered } from '@patchplane/observability/Metrics'
 import { withObservedSpan } from '@patchplane/observability/Observability'
 import {
@@ -133,6 +134,18 @@ export const makeHardenedVerificationQueue = (options?: {
               onSome: (err) => err._tag,
             }),
           )
+
+          if (Cause.hasDies(exit.cause)) {
+            yield* reportDefectIfConfigured({
+              operation: 'QueueDeadLetterService.take',
+              cause: exit.cause,
+              attributes: {
+                organizationId: item.organizationId,
+                entryId: item.entryId,
+                attempts: metadata.attempts,
+              },
+            })
+          }
 
           const isFinalAttempt =
             metadata.attempts >= VERIFICATION_QUEUE_MAX_ATTEMPTS

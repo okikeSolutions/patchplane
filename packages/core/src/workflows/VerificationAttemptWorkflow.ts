@@ -1,3 +1,4 @@
+import * as Cause from 'effect/Cause'
 import * as SecureRandom from 'effect/crypto/SecureRandom'
 import * as Effect from 'effect/Effect'
 import * as Match from 'effect/Match'
@@ -24,6 +25,7 @@ import {
   InformationFlowManifest,
   JudgedVerificationResult,
 } from '@patchplane/domain/verifier'
+import { reportDefectIfConfigured } from '@patchplane/observability/DefectReporter'
 import { recordAttemptOutcome } from '@patchplane/observability/Metrics'
 import { withObservedSpan } from '@patchplane/observability/Observability'
 import { AttemptRuntimePort } from '../ports/AttemptRuntimePort.ts'
@@ -134,9 +136,16 @@ const scrubDefectToControlError = <A, R>(
   effect: Effect.Effect<A, WorkflowControlError, R>,
 ): Effect.Effect<A, WorkflowControlError, R> =>
   effect.pipe(
-    Effect.catchDefect(() =>
-      Effect.fail(
-        WorkflowControlError.make({ tag: 'storage_persistence_failed' }),
+    Effect.catchDefect((defect) =>
+      reportDefectIfConfigured({
+        operation: 'VerificationAttemptWorkflow.activity',
+        cause: Cause.die(defect),
+      }).pipe(
+        Effect.andThen(
+          Effect.fail(
+            WorkflowControlError.make({ tag: 'storage_persistence_failed' }),
+          ),
+        ),
       ),
     ),
   )

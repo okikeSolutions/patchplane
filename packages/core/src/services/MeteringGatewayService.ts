@@ -1,4 +1,5 @@
 import * as Clock from 'effect/Clock'
+import * as Config from 'effect/Config'
 import * as Context from 'effect/Context'
 import * as SecureRandom from 'effect/crypto/SecureRandom'
 import * as Effect from 'effect/Effect'
@@ -8,6 +9,7 @@ import * as Match from 'effect/Match'
 import * as Num from 'effect/Number'
 import * as Option from 'effect/Option'
 import * as Redacted from 'effect/Redacted'
+import * as Schema from 'effect/Schema'
 import * as Str from 'effect/String'
 import {
   bytesToHex,
@@ -139,6 +141,44 @@ export class MeteringGatewayPolicyConfig extends Context.Service<
 >()(
   '@patchplane/core/services/MeteringGatewayService/MeteringGatewayPolicyConfig',
 ) {}
+
+const PositiveMeteringIntSchema = Schema.FiniteFromString.pipe(
+  Schema.decodeTo(Schema.Int.check(Schema.isGreaterThan(0))),
+)
+
+/**
+ * Loads `MeteringGatewayPolicyConfig` via `effect/Config` with safe V2 defaults
+ * (ADR 0012 §3.2, §3.5).
+ */
+export const MeteringGatewayPolicyConfigFromConfig: Layer.Layer<
+  MeteringGatewayPolicyConfig,
+  Config.ConfigError
+> = Layer.effect(
+  MeteringGatewayPolicyConfig,
+  Config.all({
+    gatewayHost: Config.NonEmptyString('PATCHPLANE_METERING_GATEWAY_HOST').pipe(
+      Config.withDefault(DEFAULT_METERING_GATEWAY_POLICY.gatewayHost),
+    ),
+    virtualKeyMaxTtlMs: Config.schema(
+      PositiveMeteringIntSchema,
+      'PATCHPLANE_VIRTUAL_KEY_MAX_TTL_MS',
+    ).pipe(
+      Config.withDefault(DEFAULT_METERING_GATEWAY_POLICY.virtualKeyMaxTtlMs),
+    ),
+    mcpStopMaxRequestsPerWindow: Config.schema(
+      PositiveMeteringIntSchema,
+      'PATCHPLANE_MCP_STOP_MAX_REQUESTS',
+    ).pipe(
+      Config.withDefault(
+        DEFAULT_METERING_GATEWAY_POLICY.mcpStopMaxRequestsPerWindow,
+      ),
+    ),
+    mcpStopWindowMs: Config.schema(
+      PositiveMeteringIntSchema,
+      'PATCHPLANE_MCP_STOP_WINDOW_MS',
+    ).pipe(Config.withDefault(DEFAULT_METERING_GATEWAY_POLICY.mcpStopWindowMs)),
+  }),
+)
 
 /**
  * Trusted attempt-scoped virtual key & reserve-then-settle metering gateway

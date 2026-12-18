@@ -1,3 +1,4 @@
+import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
@@ -13,6 +14,7 @@ import {
   SandboxId,
 } from '@patchplane/domain/ids'
 import { SANDBOX_CLEANUP_BUDGET_MS } from '@patchplane/domain/sandbox'
+import { reportDefectIfConfigured } from '@patchplane/observability/DefectReporter'
 import { WorkflowQueueLedgerPort } from '../ports/WorkflowQueueLedgerPort.ts'
 import { SandboxSecurityService } from '../services/SandboxSecurityService.ts'
 
@@ -98,9 +100,22 @@ export const CleanupSandboxWorkflowLayer = CleanupSandboxWorkflow.toLayer(
           Effect.mapError(() =>
             WorkflowControlError.make({ tag: 'cleanup_failed_quarantined' }),
           ),
-          Effect.catchDefect(() =>
-            Effect.fail(
-              WorkflowControlError.make({ tag: 'cleanup_failed_quarantined' }),
+          Effect.catchDefect((defect) =>
+            reportDefectIfConfigured({
+              operation: 'CleanupSandboxWorkflow.destroyOrQuarantine',
+              cause: Cause.die(defect),
+              attributes: {
+                organizationId: payload.organizationId,
+                sandboxId: payload.sandboxId,
+              },
+            }).pipe(
+              Effect.andThen(
+                Effect.fail(
+                  WorkflowControlError.make({
+                    tag: 'cleanup_failed_quarantined',
+                  }),
+                ),
+              ),
             ),
           ),
         ),

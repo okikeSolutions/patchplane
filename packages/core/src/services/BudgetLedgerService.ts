@@ -2,6 +2,7 @@ import * as Clock from 'effect/Clock'
 import * as SecureRandom from 'effect/crypto/SecureRandom'
 import * as Effect from 'effect/Effect'
 import * as Match from 'effect/Match'
+import * as Metric from 'effect/Metric'
 import * as Option from 'effect/Option'
 import {
   type ActiveTimeAccumulationResult,
@@ -23,6 +24,7 @@ import {
   type OrganizationId,
   parseChangeRequestKey,
 } from '@patchplane/domain/ids'
+import { AttemptActiveDurationMs } from '@patchplane/observability/Metrics'
 import { withObservedSpan } from '@patchplane/observability/Observability'
 import { VerifierLedgerStore } from '../ports/VerifierLedgerStore.ts'
 
@@ -265,12 +267,14 @@ export const recordActiveExecutionSlice = (input: {
     }
     const store = yield* VerifierLedgerStore
     const nowMs = yield* Clock.currentTimeMillis
-    return yield* store.accumulateActiveExecutionTime({
+    const accumulated = yield* store.accumulateActiveExecutionTime({
       organizationId: input.organizationId,
       changeRequestKey: input.changeRequestKey,
       deltaActiveMs: input.deltaActiveMs,
       nowMs,
     })
+    yield* Metric.update(AttemptActiveDurationMs, input.deltaActiveMs)
+    return accumulated
   }).pipe(
     withObservedSpan('BudgetLedger.recordActiveExecutionSlice', {
       organizationId: input.organizationId,

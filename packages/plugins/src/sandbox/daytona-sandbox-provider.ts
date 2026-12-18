@@ -1,5 +1,6 @@
 import * as Arr from 'effect/Array'
 import * as Clock from 'effect/Clock'
+import * as Config from 'effect/Config'
 import * as Context from 'effect/Context'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
@@ -378,4 +379,61 @@ export const DaytonaSandboxProviderLive = Layer.effect(
 
     return service
   }),
+)
+
+const parseCsvHosts = (raw: string): ReadonlyArray<string> =>
+  Arr.filter(Arr.map(Str.split(',')(raw), Str.trim), (host) => host.length > 0)
+
+const DeletionPollsSchema = Schema.FiniteFromString.pipe(
+  Schema.decodeTo(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 30 })),
+  ),
+)
+
+const DeletionPollIntervalSchema = Schema.FiniteFromString.pipe(
+  Schema.decodeTo(
+    Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 30_000 })),
+  ),
+)
+
+/**
+ * Loads `DaytonaProviderConfig` from the active `effect/ConfigProvider`,
+ * sharing Patchplane's egress host keys and bounding deletion readback polling.
+ */
+export const DaytonaProviderConfigFromConfig: Layer.Layer<
+  DaytonaProviderConfig,
+  Config.ConfigError
+> = Layer.effect(
+  DaytonaProviderConfig,
+  Config.all({
+    meteringGatewayHost: Config.NonEmptyString(
+      'PATCHPLANE_METERING_GATEWAY_HOST',
+    ),
+    pinnedPackageMirrorHostsRaw: Config.String(
+      'PATCHPLANE_PINNED_PACKAGE_MIRROR_HOSTS',
+    ).pipe(Config.withDefault('registry.npmjs.org')),
+    controlPlaneHostsRaw: Config.NonEmptyString(
+      'PATCHPLANE_CONTROL_PLANE_HOSTS',
+    ),
+    deletionReadbackPolls: Config.schema(
+      DeletionPollsSchema,
+      'PATCHPLANE_DAYTONA_DELETION_READBACK_POLLS',
+    ).pipe(Config.withDefault(5)),
+    deletionPollIntervalMs: Config.schema(
+      DeletionPollIntervalSchema,
+      'PATCHPLANE_DAYTONA_DELETION_POLL_INTERVAL_MS',
+    ).pipe(Config.withDefault(250)),
+  }).pipe(
+    Config.map((raw): DaytonaProviderConfigShape => ({
+      egressContext: {
+        meteringGatewayHost: Str.trim(raw.meteringGatewayHost),
+        pinnedPackageMirrorHosts: parseCsvHosts(
+          raw.pinnedPackageMirrorHostsRaw,
+        ),
+        controlPlaneHosts: parseCsvHosts(raw.controlPlaneHostsRaw),
+      },
+      deletionReadbackPolls: raw.deletionReadbackPolls,
+      deletionPollIntervalMs: raw.deletionPollIntervalMs,
+    })),
+  ),
 )

@@ -1,7 +1,9 @@
 import * as PgClient from '@effect/sql-pg/PgClient'
+import * as Config from 'effect/Config'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Match from 'effect/Match'
+import * as Option from 'effect/Option'
 import * as Redacted from 'effect/Redacted'
 import * as Schema from 'effect/Schema'
 import type { SqlClient, SqlError } from 'effect/sql'
@@ -109,3 +111,56 @@ export const makePostgresSqlClientLayer = (
       }),
     ),
   )
+
+const PgMaxConnectionsSchema = Schema.FiniteFromString.pipe(
+  Schema.decodeTo(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 })),
+  ),
+)
+
+/**
+ * Loads `PatchplanePostgresConfig` from the active `effect/ConfigProvider`
+ * (`DATABASE_URL` redacted + optional TLS/pool settings) and enforces strict
+ * TLS policy (`verify-full` / `rejectUnauthorized: true`) via
+ * `makePostgresSqlClientLayer`.
+ *
+ * @stability unstable
+ */
+export const PostgresSqlClientFromConfig: Layer.Layer<
+  PgClient.PgClient | SqlClient.SqlClient,
+  Config.ConfigError | SqlError.SqlError | PostgresTlsPolicyError
+> = Layer.unwrap(
+  Config.all({
+    url: Config.Redacted('DATABASE_URL'),
+    ssl: Config.option(Config.Boolean('PATCHPLANE_PG_SSL')),
+    ca: Config.option(Config.NonEmptyString('PATCHPLANE_PG_CA_PEM')),
+    maxConnections: Config.option(
+      Config.schema(PgMaxConnectionsSchema, 'PATCHPLANE_PG_MAX_CONNECTIONS'),
+    ),
+    applicationName: Config.NonEmptyString(
+      'PATCHPLANE_PG_APPLICATION_NAME',
+    ).pipe(Config.withDefault('patchplane-control-plane')),
+  }).pipe(
+    Effect.map((raw) => {
+      const optionalSsl = Option.match(raw.ssl, {
+        onNone: () => ({}),
+        onSome: (ssl) => ({ ssl }),
+      })
+      const optionalCa = Option.match(raw.ca, {
+        onNone: () => ({}),
+        onSome: (ca) => ({ ca }),
+      })
+      const optionalMaxConnections = Option.match(raw.maxConnections, {
+        onNone: () => ({}),
+        onSome: (maxConnections) => ({ maxConnections }),
+      })
+      return makePostgresSqlClientLayer({
+        url: raw.url,
+        ...optionalSsl,
+        ...optionalCa,
+        ...optionalMaxConnections,
+        applicationName: raw.applicationName,
+      })
+    }),
+  ),
+)

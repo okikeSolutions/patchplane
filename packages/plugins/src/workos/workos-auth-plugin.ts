@@ -1,6 +1,7 @@
 import * as WorkosCredentials from '@distilled.cloud/workos/Credentials'
 import * as WorkosApi from '@distilled.cloud/workos/workos'
 import * as Arr from 'effect/Array'
+import * as Config from 'effect/Config'
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as HttpClient from 'effect/http/HttpClient'
@@ -8,6 +9,7 @@ import * as Layer from 'effect/Layer'
 import * as Match from 'effect/Match'
 import * as Option from 'effect/Option'
 import type * as Redacted from 'effect/Redacted'
+import * as Schema from 'effect/Schema'
 import * as Str from 'effect/String'
 import {
   AuthIdentityError,
@@ -333,4 +335,73 @@ export const WorkosAuthPluginLive = Layer.effect(
 
     return service
   }),
+)
+
+const parseCsvEntries = (raw: string): ReadonlyArray<string> =>
+  Arr.filter(
+    Arr.map(Str.split(',')(raw), Str.trim),
+    (entry) => entry.length > 0,
+  )
+
+const NonEmptyRedirectListSchema = Schema.NonEmptyString.pipe(
+  Schema.check(
+    Schema.makeFilter((raw) => parseCsvEntries(raw).length > 0, {
+      title: 'NonEmptyRedirectList',
+    }),
+  ),
+)
+
+/**
+ * Loads `WorkosAuthConfig` from the active `effect/ConfigProvider`
+ * (`WORKOS_CLIENT_ID`, optional `WORKOS_AUTHORIZE_BASE_URL`, and required
+ * comma-separated `WORKOS_ALLOWED_REDIRECT_URIS`).
+ */
+export const WorkosAuthConfigFromConfig: Layer.Layer<
+  WorkosAuthConfig,
+  Config.ConfigError
+> = Layer.effect(
+  WorkosAuthConfig,
+  Config.all({
+    clientId: Config.NonEmptyString('WORKOS_CLIENT_ID'),
+    authorizeBaseUrl: Config.NonEmptyString('WORKOS_AUTHORIZE_BASE_URL').pipe(
+      Config.withDefault('https://api.workos.com'),
+    ),
+    allowedRedirectUrisRaw: Config.schema(
+      NonEmptyRedirectListSchema,
+      'WORKOS_ALLOWED_REDIRECT_URIS',
+    ),
+  }).pipe(
+    Config.map((raw): WorkosAuthConfigShape => ({
+      clientId: Str.trim(raw.clientId),
+      authorizeBaseUrl: Str.trim(raw.authorizeBaseUrl),
+      allowedRedirectUris: parseCsvEntries(raw.allowedRedirectUrisRaw),
+    })),
+  ),
+)
+
+/**
+ * Loads `@distilled.cloud/workos` credentials from the active
+ * `effect/ConfigProvider` using `Config.Redacted('WORKOS_API_KEY')` and
+ * optional `WORKOS_API_BASE_URL`.
+ *
+ * @stability unstable
+ */
+export const WorkosCredentialsFromConfig: Layer.Layer<
+  WorkosCredentials.Credentials,
+  Config.ConfigError
+> = Layer.unwrap(
+  Config.all({
+    apiKey: Config.Redacted('WORKOS_API_KEY'),
+    apiBaseUrl: Config.option(Config.NonEmptyString('WORKOS_API_BASE_URL')),
+  }).pipe(
+    Effect.map((raw) =>
+      raw.apiBaseUrl.pipe(
+        Option.match({
+          onNone: () => ({ apiKey: raw.apiKey }),
+          onSome: (apiBaseUrl) => ({ apiKey: raw.apiKey, apiBaseUrl }),
+        }),
+        makeWorkosCredentialsLayer,
+      ),
+    ),
+  ),
 )

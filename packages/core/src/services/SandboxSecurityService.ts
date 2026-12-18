@@ -1,11 +1,13 @@
 import * as Arr from 'effect/Array'
 import * as Clock from 'effect/Clock'
+import * as Config from 'effect/Config'
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Match from 'effect/Match'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
+import * as Str from 'effect/String'
 import {
   SandboxSecurityError,
   type StoragePersistenceError,
@@ -45,6 +47,54 @@ export class SandboxSecurityPolicyConfig extends Context.Service<
 >()(
   '@patchplane/core/services/SandboxSecurityService/SandboxSecurityPolicyConfig',
 ) {}
+
+const SandboxTtlSchema = Schema.FiniteFromString.pipe(
+  Schema.decodeTo(
+    Schema.Int.check(
+      Schema.isBetween({ minimum: 60, maximum: SANDBOX_MAX_TTL_SECONDS }),
+    ),
+  ),
+)
+
+const parseCsvHosts = (raw: string): ReadonlyArray<string> =>
+  Arr.filter(Arr.map(Str.split(',')(raw), Str.trim), (h) => h.length > 0)
+
+/**
+ * Loads `SandboxSecurityPolicyConfig` via `effect/Config`, enforcing bounded
+ * TTL (`60..3600s`) and explicit metering-gateway / control-plane hosts.
+ */
+export const SandboxSecurityPolicyConfigFromConfig: Layer.Layer<
+  SandboxSecurityPolicyConfig,
+  Config.ConfigError
+> = Layer.effect(
+  SandboxSecurityPolicyConfig,
+  Config.all({
+    meteringGatewayHost: Config.NonEmptyString(
+      'PATCHPLANE_METERING_GATEWAY_HOST',
+    ),
+    pinnedPackageMirrorHostsRaw: Config.String(
+      'PATCHPLANE_PINNED_PACKAGE_MIRROR_HOSTS',
+    ).pipe(Config.withDefault('registry.npmjs.org')),
+    controlPlaneHostsRaw: Config.NonEmptyString(
+      'PATCHPLANE_CONTROL_PLANE_HOSTS',
+    ),
+    defaultTtlSeconds: Config.schema(
+      SandboxTtlSchema,
+      'PATCHPLANE_SANDBOX_DEFAULT_TTL_SECONDS',
+    ).pipe(Config.withDefault(900)),
+  }).pipe(
+    Config.map((raw): SandboxSecurityPolicyConfigShape => ({
+      egressContext: {
+        meteringGatewayHost: Str.trim(raw.meteringGatewayHost),
+        pinnedPackageMirrorHosts: parseCsvHosts(
+          raw.pinnedPackageMirrorHostsRaw,
+        ),
+        controlPlaneHosts: parseCsvHosts(raw.controlPlaneHostsRaw),
+      },
+      defaultTtlSeconds: raw.defaultTtlSeconds,
+    })),
+  ),
+)
 
 export interface ProvisionSandboxInput {
   readonly organizationId: OrganizationId

@@ -1,11 +1,13 @@
 import * as Arr from 'effect/Array'
 import * as Clock from 'effect/Clock'
+import * as Config from 'effect/Config'
 import * as Context from 'effect/Context'
 import * as SecureRandom from 'effect/crypto/SecureRandom'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Match from 'effect/Match'
 import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
 import {
   type ChangeRequestSnapshot,
   computeWebAuthnChallengeDigest,
@@ -41,8 +43,12 @@ import {
 import {
   recordAuthDenied,
   recordMcpGrantDenied,
+  WebAuthnStepUpDurationMs,
 } from '@patchplane/observability/Metrics'
-import { withObservedSpan } from '@patchplane/observability/Observability'
+import {
+  withObservedSpan,
+  withTimedObservedSpan,
+} from '@patchplane/observability/Observability'
 import {
   AuthorityStore,
   type ClaimActiveAttemptResult,
@@ -57,6 +63,30 @@ export class AuthorityPolicyConfig extends Context.Service<
   AuthorityPolicyConfig,
   AuthorityPolicyConfigShape
 >()('@patchplane/core/services/AuthorityService/AuthorityPolicyConfig') {}
+
+const LivePermissionFreshnessSchema = Schema.FiniteFromString.pipe(
+  Schema.decodeTo(
+    Schema.Int.check(Schema.isBetween({ minimum: 1_000, maximum: 30_000 })),
+  ),
+)
+
+/**
+ * Loads `AuthorityPolicyConfig` via `effect/Config`, enforcing the normative
+ * S-16 `<= 30_000ms` live GitHub permission freshness bound at startup.
+ */
+export const AuthorityPolicyConfigFromConfig: Layer.Layer<
+  AuthorityPolicyConfig,
+  Config.ConfigError
+> = Layer.effect(
+  AuthorityPolicyConfig,
+  Config.all({
+    expectedInboxRpId: Config.NonEmptyString('PATCHPLANE_INBOX_RP_ID'),
+    livePermissionMaxAgeMs: Config.schema(
+      LivePermissionFreshnessSchema,
+      'PATCHPLANE_LIVE_PERMISSION_MAX_AGE_MS',
+    ).pipe(Config.withDefault(30_000)),
+  }),
+)
 
 export const DefaultAuthorityPolicyConfigLayer = Layer.succeed(
   AuthorityPolicyConfig,
@@ -678,27 +708,38 @@ export const AuthorityServiceLive = Layer.effect(
 
           const receiptId = yield* generateReceiptId
           const committedAtMs = yield* Clock.currentTimeMillis
-          const committed = yield* store.commitAuthorizedDecision({
-            organizationId: input.organizationId,
-            command,
-            confirmingActorUserId: input.confirmingUserId,
-            receiptSurface: 'web_inbox',
-            receiptId,
-            verifiedPermission: livePerm.permission,
-            verifiedPermissionAtMs: livePerm.verifiedAtMs,
-            livePermissionMaxAgeMs: policy.livePermissionMaxAgeMs,
-            committedAtMs,
-            requirePendingWebAuthn: true,
-            webauthnChallengeId: challenge.challengeId,
-            webauthnCredentialId: credential.credentialId,
-            expectedSignCount: credential.signCount,
-            nextSignCount: proof.signCount,
-          })
-          return {
-            decisionVersion: committed.decisionVersion,
-            status: committed.status,
-            authorizationReceiptId: committed.receipt.receiptId,
-          }
+          return yield* store
+            .commitAuthorizedDecision({
+              organizationId: input.organizationId,
+              command,
+              confirmingActorUserId: input.confirmingUserId,
+              receiptSurface: 'web_inbox',
+              receiptId,
+              verifiedPermission: livePerm.permission,
+              verifiedPermissionAtMs: livePerm.verifiedAtMs,
+              livePermissionMaxAgeMs: policy.livePermissionMaxAgeMs,
+              committedAtMs,
+              requirePendingWebAuthn: true,
+              webauthnChallengeId: challenge.challengeId,
+              webauthnCredentialId: credential.credentialId,
+              expectedSignCount: credential.signCount,
+              nextSignCount: proof.signCount,
+            })
+            .pipe(
+              withTimedObservedSpan(
+                'AuthorityService.confirmHumanAttestedDecision.commit',
+                WebAuthnStepUpDurationMs,
+                {
+                  organizationId: input.organizationId,
+                  actionKind: command.actionKind,
+                },
+              ),
+              Effect.map((committed) => ({
+                decisionVersion: committed.decisionVersion,
+                status: committed.status,
+                authorizationReceiptId: committed.receipt.receiptId,
+              })),
+            )
         },
       )
 
