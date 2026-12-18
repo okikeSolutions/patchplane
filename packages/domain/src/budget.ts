@@ -48,6 +48,17 @@ export const BudgetPolicy = Schema.Struct({
 })
 export type BudgetPolicy = typeof BudgetPolicy.Type
 
+export const DEFAULT_BUDGET_POLICY: BudgetPolicy = {
+  changeRequestCapMicroCents: 5_000_000,
+  installationRollingCapMicroCents: 50_000_000,
+  organizationRollingCapMicroCents: 100_000_000,
+  rollingWindowMs: DEFAULT_ORG_BUDGET_WINDOW_MS,
+  maxActiveExecutionMs: DEFAULT_MAX_ACTIVE_EXECUTION_MS,
+  maxChallengeRounds: 3,
+  requireApprovalForForkPr: true,
+  requireApprovalForFirstTimeContributor: true,
+}
+
 export const ChangeRequestBudgetState = Schema.Struct({
   organizationId: OrganizationId,
   installationId: InstallationId,

@@ -324,10 +324,9 @@ const rotr32 = (value: number, shift: number): number =>
   (value >>> shift) | (value << (32 - shift))
 
 /**
- * Pure runtime-agnostic RFC 6234 SHA-256 hex digest (zero Node/Promise deps).
+ * Pure runtime-agnostic RFC 6234 SHA-256 hex digest over raw bytes (zero Node/Promise deps).
  */
-export const sha256Hex = (input: string): Sha256Hex => {
-  const bytes = new TextEncoder().encode(input)
+export const sha256BytesHex = (bytes: Uint8Array): Sha256Hex => {
   const bitLen = bytes.length * 8
   const paddedLen = Math.ceil((bytes.length + 9) / 64) * 64
   const padded = new Uint8Array(paddedLen)
@@ -409,6 +408,42 @@ export const sha256Hex = (input: string): Sha256Hex => {
     }
   }
   return Sha256Hex.make(hex)
+}
+
+/**
+ * Pure runtime-agnostic RFC 6234 SHA-256 hex digest over UTF-8 text.
+ */
+export const sha256Hex = (input: string): Sha256Hex =>
+  sha256BytesHex(new TextEncoder().encode(input))
+
+/**
+ * Pure constant-time UTF-8 string comparison (zero `node:crypto` dependency).
+ * Always scans `max(a.length, b.length)` bytes before returning.
+ */
+export const constantTimeEqual = (input: {
+  readonly left: string
+  readonly right: string
+}): boolean => {
+  const leftBytes = new TextEncoder().encode(input.left)
+  const rightBytes = new TextEncoder().encode(input.right)
+  const maxLen = Math.max(leftBytes.length, rightBytes.length)
+  let diff = leftBytes.length ^ rightBytes.length
+  for (let i = 0; i < maxLen; i += 1) {
+    diff |= (leftBytes[i] ?? 0) ^ (rightBytes[i] ?? 0)
+  }
+  return diff === 0
+}
+
+/**
+ * Encodes random bytes as lowercase hexadecimal (used for CSPRNG secrets/nonces).
+ */
+export const bytesToHex = (bytes: Uint8Array): string => {
+  let out = ''
+  for (let i = 0; i < bytes.length; i += 1) {
+    const b = bytes[i] ?? 0
+    out += (HEX_DIGITS[(b >>> 4) & 0xf] ?? '0') + (HEX_DIGITS[b & 0xf] ?? '0')
+  }
+  return out
 }
 
 const frameSegment = (value: string): string => `${value.length}:${value}`

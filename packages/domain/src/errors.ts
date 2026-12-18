@@ -200,3 +200,98 @@ export class ReportPublicationFenceError extends Schema.TaggedError<
   attemptedVersion: Schema.Int,
   publishedVersion: Schema.Int,
 }) {}
+
+export const SandboxViolationReason = Schema.Literals([
+  'egress_host_forbidden',
+  'execution_egress_must_block_all',
+  'authoring_external_provider_requires_webauthn',
+  'authoring_external_provider_requires_host_scoped_secret',
+  'long_lived_credential_forbidden_in_sandbox',
+  'public_sandbox_forbidden',
+  'invalid_ttl_or_autodelete',
+  'quarantined_resource_reuse_forbidden',
+  'deletion_unconfirmed',
+  'owner_label_mismatch',
+  'provider_unavailable',
+])
+export type SandboxViolationReason = typeof SandboxViolationReason.Type
+
+export class SandboxSecurityError extends Schema.TaggedError<
+  SandboxSecurityError,
+  { readonly brand: unique symbol }
+>()('SandboxSecurityError', {
+  reason: SandboxViolationReason,
+  sandboxId: Schema.optional(Schema.NonEmptyString),
+  detail: Schema.optional(Schema.NonEmptyString),
+}) {}
+
+export const MeteringErrorReason = Schema.Literals([
+  'virtual_key_not_found',
+  'virtual_key_revoked',
+  'virtual_key_expired',
+  'virtual_key_scope_mismatch',
+  'upstream_provider_error',
+  'cancelled_usage_unconfirmed',
+  'stop_rate_limited',
+  'stop_conflicted_session_forbidden',
+])
+export type MeteringErrorReason = typeof MeteringErrorReason.Type
+
+export class MeteringGatewayError extends Schema.TaggedError<
+  MeteringGatewayError,
+  { readonly brand: unique symbol }
+>()('MeteringGatewayError', {
+  reason: MeteringErrorReason,
+}) {}
+
+export const Stage2ViolationReason = Schema.Literals([
+  'pr_head_checkout_forbidden',
+  'non_default_branch_dispatch_forbidden',
+  'non_empty_workflow_permissions',
+  'actions_cache_forbidden',
+  'public_repo_requires_dedicated_runner',
+  'forbidden_driver_primitive',
+  'redemption_nonce_invalid_or_expired',
+  'redemption_nonce_already_consumed',
+  'redemption_payload_too_large',
+  'callback_provenance_mismatch',
+  'callback_digest_mismatch',
+])
+export type Stage2ViolationReason = typeof Stage2ViolationReason.Type
+
+export class Stage2SecurityError extends Schema.TaggedError<
+  Stage2SecurityError,
+  { readonly brand: unique symbol }
+>()('Stage2SecurityError', {
+  reason: Stage2ViolationReason,
+  detail: Schema.optional(Schema.NonEmptyString),
+}) {}
+
+/**
+ * Fixed domain error tag persisted into `effect/workflow` / DO SQLite journals
+ * (ADR 0011 §2 / S-20). Carries ONLY fixed tags — never raw provider causes,
+ * stack traces, secrets, or untrusted text.
+ */
+export const WorkflowControlErrorTag = Schema.Literals([
+  'source_fetch_failed',
+  'archive_security_violation',
+  'extension_resolution_failed',
+  'budget_denied',
+  'oracle_integrity_violation',
+  'sandbox_security_violation',
+  'metering_failed',
+  'stage2_security_violation',
+  'authorization_denied',
+  'storage_persistence_failed',
+  'infrastructure_retry_exhausted',
+  'cleanup_failed_quarantined',
+  'queue_dead_lettered',
+])
+export type WorkflowControlErrorTag = typeof WorkflowControlErrorTag.Type
+
+export class WorkflowControlError extends Schema.TaggedError<
+  WorkflowControlError,
+  { readonly brand: unique symbol }
+>()('WorkflowControlError', {
+  tag: WorkflowControlErrorTag,
+}) {}
