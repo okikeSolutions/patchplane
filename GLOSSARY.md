@@ -63,3 +63,7 @@ _Avoid_: Silent test skip, false waiver
 **Verification Attempt**:
 A recorded execution of verification for a particular candidate with fixed configuration, requirement, and extension versions. New configuration takes effect at the next recorded attempt; recovering an existing attempt retains its snapshot.
 _Avoid_: Agent session
+
+**Device Verification**:
+Isolated cloud mobile/emulator verification (e.g., Android KVM + Maestro UI flow) dispatched strictly from the default branch with empty workflow permissions and one-time Worker-mediated artifact redemption nonces.
+_Avoid_: Stage 2, local emulator

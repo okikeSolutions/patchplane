@@ -5,16 +5,16 @@ import * as Option from 'effect/Option'
 import * as Ref from 'effect/Ref'
 import type { OrganizationId, QueueEntryId } from '@patchplane/domain/ids'
 import type {
+  ArtifactRedemptionNonceRecord,
+  DeviceVerificationDispatchRecord,
   MeteringVirtualKeyRecord,
-  Stage2DispatchRecord,
-  Stage2RedemptionNonceRecord,
 } from '@patchplane/domain/metering'
 import type { SandboxQuarantineRecord } from '@patchplane/domain/sandbox'
-import type { MeteringStateStoreShape } from '../ports/MeteringGatewayPort.ts'
 import type {
   ConsumeRedemptionNonceOutcome,
-  Stage2StateStoreShape,
-} from '../ports/Stage2RunnerPort.ts'
+  DeviceVerificationStateStoreShape,
+} from '../ports/DeviceRunnerPort.ts'
+import type { MeteringStateStoreShape } from '../ports/MeteringGatewayPort.ts'
 import type {
   PersistedQueueLedgerEntry,
   WorkflowQueueLedgerPortShape,
@@ -284,20 +284,20 @@ export const makeInMemoryMeteringStateStore: Effect.Effect<{
   return { store }
 })
 
-interface Stage2StoreState {
-  readonly dispatches: ReadonlyMap<string, Stage2DispatchRecord>
-  readonly nonces: ReadonlyMap<string, Stage2RedemptionNonceRecord>
+interface DeviceVerificationStoreState {
+  readonly dispatches: ReadonlyMap<string, DeviceVerificationDispatchRecord>
+  readonly nonces: ReadonlyMap<string, ArtifactRedemptionNonceRecord>
 }
 
-export const makeInMemoryStage2StateStore: Effect.Effect<{
-  readonly store: Stage2StateStoreShape
+export const makeInMemoryDeviceVerificationStateStore: Effect.Effect<{
+  readonly store: DeviceVerificationStateStoreShape
 }> = Effect.gen(function* () {
-  const stateRef = yield* Ref.make<Stage2StoreState>({
+  const stateRef = yield* Ref.make<DeviceVerificationStoreState>({
     dispatches: new Map(),
     nonces: new Map(),
   })
 
-  const store: Stage2StateStoreShape = {
+  const store: DeviceVerificationStateStoreShape = {
     saveDispatchRecord: (record) =>
       Ref.update(stateRef, (state) => {
         const next = new Map(state.dispatches)
@@ -376,7 +376,12 @@ export const makeInMemoryStage2StateStore: Effect.Effect<{
     consumeRedemptionNonceAtomic: (input) =>
       Ref.modify(
         stateRef,
-        (state): readonly [ConsumeRedemptionNonceOutcome, Stage2StoreState] => {
+        (
+          state,
+        ): readonly [
+          ConsumeRedemptionNonceOutcome,
+          DeviceVerificationStoreState,
+        ] => {
           const key = orgCompositeKey(input.organizationId, input.nonceId)
           const existing = state.nonces.get(key)
           if (existing === undefined) {
@@ -413,7 +418,7 @@ export const makeInMemoryStage2StateStore: Effect.Effect<{
           if (rejection !== undefined) {
             return [rejection, state]
           }
-          const consumed: Stage2RedemptionNonceRecord = {
+          const consumed: ArtifactRedemptionNonceRecord = {
             ...existing,
             consumedAtMs: input.nowMs,
           }

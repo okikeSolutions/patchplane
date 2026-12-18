@@ -3,8 +3,8 @@ import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as Str from 'effect/String'
 import {
-  validateSafeStage2TestDriver,
-  validateStage2DispatchContract,
+  validateDeviceVerificationDispatchContract,
+  validateSafeDeviceTestDriver,
 } from './metering.ts'
 import {
   detectForbiddenSandboxEnv,
@@ -63,7 +63,7 @@ const AdversarialMaestroSnippetSchema = Schema.Literals([
   '- assertVisible: "${output.secret}"',
 ])
 
-describe('Phase 2B Sandbox Egress, Raw State & Stage-2 Static Guard Properties', () => {
+describe('Phase 2B Sandbox Egress, Raw State & Device Verification Static Guard Properties', () => {
   it.prop(
     'isForbiddenEgressHost rejects RFC1918, loopback, ports, octal/hex/integer IPv4, expanded IPv6, comma injection, whitespace, and control-plane hosts without crashing',
     { host: AdversarialForbiddenHostSchema },
@@ -276,17 +276,17 @@ describe('Phase 2B Sandbox Egress, Raw State & Stage-2 Static Guard Properties',
   )
 
   it.prop(
-    'validateSafeStage2TestDriver blocks YAML-quoted keys, explicit keys, GraalJS interpolation, runFlow, and host-executing primitives while allowing pure UI flows',
+    'validateSafeDeviceTestDriver blocks YAML-quoted keys, explicit keys, GraalJS interpolation, runFlow, and host-executing primitives while allowing pure UI flows',
     { hostileSnippet: AdversarialMaestroSnippetSchema },
     ({ hostileSnippet }) => {
-      const rejected = validateSafeStage2TestDriver(
+      const rejected = validateSafeDeviceTestDriver(
         `appId: com.arbeo.dev\n---\n- launchApp\n${hostileSnippet}\n`,
       )
       expect(Option.getOrUndefined(rejected)?.reason).toBe(
         'forbidden_driver_primitive',
       )
 
-      const safe = validateSafeStage2TestDriver(
+      const safe = validateSafeDeviceTestDriver(
         `appId: com.arbeo.dev\n---\n- launchApp\n- tapOn:\n  text: "Import"\n- assertVisible: "+05:00"\n`,
       )
       expect(Option.isNone(safe)).toBe(true)
@@ -294,12 +294,12 @@ describe('Phase 2B Sandbox Egress, Raw State & Stage-2 Static Guard Properties',
   )
 
   it.prop(
-    'validateStage2DispatchContract enforces default-branch-only, zero PR-head checkout, empty permissions, zero actions/cache, and private runner for public targets',
+    'validateDeviceVerificationDispatchContract enforces default-branch-only, zero PR-head checkout, empty permissions, zero actions/cache, and private runner for public targets',
     {
       visibility: Schema.Literals(['private', 'public']),
     },
     ({ visibility }) => {
-      const valid = validateStage2DispatchContract({
+      const valid = validateDeviceVerificationDispatchContract({
         dispatchesDefaultBranchOnly: true,
         checksOutPrHead: false,
         permissionsEmpty: true,
@@ -309,7 +309,7 @@ describe('Phase 2B Sandbox Egress, Raw State & Stage-2 Static Guard Properties',
       })
       expect(Option.isNone(valid)).toBe(true)
 
-      const cacheRejected = validateStage2DispatchContract({
+      const cacheRejected = validateDeviceVerificationDispatchContract({
         dispatchesDefaultBranchOnly: true,
         checksOutPrHead: false,
         permissionsEmpty: true,
@@ -321,14 +321,16 @@ describe('Phase 2B Sandbox Egress, Raw State & Stage-2 Static Guard Properties',
         'actions_cache_forbidden',
       )
 
-      const publicWithoutDedicated = validateStage2DispatchContract({
-        dispatchesDefaultBranchOnly: true,
-        checksOutPrHead: false,
-        permissionsEmpty: true,
-        usesActionsCache: false,
-        targetRepoVisibility: 'public',
-        runnerRepoIsDedicatedPrivate: false,
-      })
+      const publicWithoutDedicated = validateDeviceVerificationDispatchContract(
+        {
+          dispatchesDefaultBranchOnly: true,
+          checksOutPrHead: false,
+          permissionsEmpty: true,
+          usesActionsCache: false,
+          targetRepoVisibility: 'public',
+          runnerRepoIsDedicatedPrivate: false,
+        },
+      )
       expect(Option.getOrUndefined(publicWithoutDedicated)?.reason).toBe(
         'public_repo_requires_dedicated_runner',
       )

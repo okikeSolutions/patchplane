@@ -1,6 +1,6 @@
 -- Phase 2B PostgreSQL 17 Schema: Sandbox Quarantine, Metering Virtual Keys,
--- MCP Stop Rate Limits, Stage-2 Cloud KVM Dispatch / One-Time Nonces, and
--- PersistedQueue Dead-Letter Ledger extensions
+-- MCP Stop Rate Limits, Cloud Device Verification Dispatch / One-Time Nonces,
+-- and PersistedQueue Dead-Letter Ledger extensions
 -- (ADR 0011 §1, §6 / ADR 0012 §3, §5 / S-08, S-12, S-15, N-3)
 -- Every table is strictly tenant-scoped with ENABLE + FORCE ROW LEVEL SECURITY.
 
@@ -65,7 +65,7 @@ CREATE TABLE IF NOT EXISTS mcp_stop_rate_limits (
 CREATE INDEX IF NOT EXISTS mcp_stop_rate_limits_window_idx
   ON mcp_stop_rate_limits (organization_id, change_request_key, requested_at_ms DESC);
 
-CREATE TABLE IF NOT EXISTS stage2_dispatch_records (
+CREATE TABLE IF NOT EXISTS device_verification_dispatches (
   dispatch_id TEXT NOT NULL CHECK (length(trim(dispatch_id)) > 0),
   organization_id TEXT NOT NULL REFERENCES organizations(organization_id) ON DELETE RESTRICT,
   change_request_key TEXT NOT NULL CHECK (split_part(change_request_key, ':', 1) = organization_id),
@@ -87,7 +87,7 @@ CREATE TABLE IF NOT EXISTS stage2_dispatch_records (
     REFERENCES change_requests(organization_id, change_request_key) ON DELETE RESTRICT
 );
 
-CREATE TABLE IF NOT EXISTS stage2_redemption_nonces (
+CREATE TABLE IF NOT EXISTS device_redemption_nonces (
   nonce_id TEXT NOT NULL CHECK (length(trim(nonce_id)) > 0),
   organization_id TEXT NOT NULL REFERENCES organizations(organization_id) ON DELETE RESTRICT,
   dispatch_id TEXT NOT NULL CHECK (length(trim(dispatch_id)) > 0),
@@ -101,7 +101,7 @@ CREATE TABLE IF NOT EXISTS stage2_redemption_nonces (
   CHECK (purpose = 'upload_diagnostics' OR expected_sha256 IS NOT NULL),
   PRIMARY KEY (organization_id, nonce_id),
   FOREIGN KEY (organization_id, dispatch_id)
-    REFERENCES stage2_dispatch_records(organization_id, dispatch_id) ON DELETE RESTRICT
+    REFERENCES device_verification_dispatches(organization_id, dispatch_id) ON DELETE RESTRICT
 );
 
 -- ============================================================================
@@ -123,15 +123,15 @@ ALTER TABLE mcp_stop_rate_limits FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS tenant_isolation_mcp_stop_rate_limits ON mcp_stop_rate_limits;
 CREATE POLICY tenant_isolation_mcp_stop_rate_limits ON mcp_stop_rate_limits USING (organization_id = NULLIF(current_setting('app.current_org_id', true), '')) WITH CHECK (organization_id = NULLIF(current_setting('app.current_org_id', true), ''));
 
-ALTER TABLE stage2_dispatch_records ENABLE ROW LEVEL SECURITY;
-ALTER TABLE stage2_dispatch_records FORCE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS tenant_isolation_stage2_dispatch_records ON stage2_dispatch_records;
-CREATE POLICY tenant_isolation_stage2_dispatch_records ON stage2_dispatch_records USING (organization_id = NULLIF(current_setting('app.current_org_id', true), '')) WITH CHECK (organization_id = NULLIF(current_setting('app.current_org_id', true), ''));
+ALTER TABLE device_verification_dispatches ENABLE ROW LEVEL SECURITY;
+ALTER TABLE device_verification_dispatches FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_isolation_device_verification_dispatches ON device_verification_dispatches;
+CREATE POLICY tenant_isolation_device_verification_dispatches ON device_verification_dispatches USING (organization_id = NULLIF(current_setting('app.current_org_id', true), '')) WITH CHECK (organization_id = NULLIF(current_setting('app.current_org_id', true), ''));
 
-ALTER TABLE stage2_redemption_nonces ENABLE ROW LEVEL SECURITY;
-ALTER TABLE stage2_redemption_nonces FORCE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS tenant_isolation_stage2_redemption_nonces ON stage2_redemption_nonces;
-CREATE POLICY tenant_isolation_stage2_redemption_nonces ON stage2_redemption_nonces USING (organization_id = NULLIF(current_setting('app.current_org_id', true), '')) WITH CHECK (organization_id = NULLIF(current_setting('app.current_org_id', true), ''));
+ALTER TABLE device_redemption_nonces ENABLE ROW LEVEL SECURITY;
+ALTER TABLE device_redemption_nonces FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_isolation_device_redemption_nonces ON device_redemption_nonces;
+CREATE POLICY tenant_isolation_device_redemption_nonces ON device_redemption_nonces USING (organization_id = NULLIF(current_setting('app.current_org_id', true), '')) WITH CHECK (organization_id = NULLIF(current_setting('app.current_org_id', true), ''));
 
 -- ============================================================================
 -- Least-privilege app role grants & append-only quarantine protection
@@ -148,11 +148,11 @@ BEGIN
     GRANT SELECT, INSERT ON mcp_stop_rate_limits TO patchplane_app;
     REVOKE UPDATE, DELETE ON mcp_stop_rate_limits FROM patchplane_app;
 
-    GRANT SELECT, INSERT, UPDATE ON stage2_dispatch_records TO patchplane_app;
-    REVOKE DELETE ON stage2_dispatch_records FROM patchplane_app;
+    GRANT SELECT, INSERT, UPDATE ON device_verification_dispatches TO patchplane_app;
+    REVOKE DELETE ON device_verification_dispatches FROM patchplane_app;
 
-    GRANT SELECT, INSERT, UPDATE ON stage2_redemption_nonces TO patchplane_app;
-    REVOKE DELETE ON stage2_redemption_nonces FROM patchplane_app;
+    GRANT SELECT, INSERT, UPDATE ON device_redemption_nonces TO patchplane_app;
+    REVOKE DELETE ON device_redemption_nonces FROM patchplane_app;
   END IF;
 END
 $$;

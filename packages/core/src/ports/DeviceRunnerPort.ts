@@ -2,22 +2,22 @@ import * as Context from 'effect/Context'
 import type * as Effect from 'effect/Effect'
 import type * as Option from 'effect/Option'
 import type {
-  Stage2SecurityError,
+  DeviceVerificationSecurityError,
   StoragePersistenceError,
 } from '@patchplane/domain/errors'
 import type {
+  DeviceDispatchId,
   OrganizationId,
   RedemptionNonceId,
-  Stage2DispatchId,
 } from '@patchplane/domain/ids'
 import type {
-  Stage2DispatchRecord,
-  Stage2RedemptionNonceRecord,
-  Stage2RedemptionPurpose,
+  ArtifactRedemptionNonceRecord,
+  ArtifactRedemptionPurpose,
+  DeviceVerificationDispatchRecord,
 } from '@patchplane/domain/metering'
 
-export interface Stage2ExternalDispatchInput {
-  readonly dispatchRecord: Stage2DispatchRecord
+export interface DeviceExternalDispatchInput {
+  readonly dispatchRecord: DeviceVerificationDispatchRecord
   readonly downloadApkNonceId: RedemptionNonceId
   readonly downloadDriverNonceId: RedemptionNonceId
   readonly uploadDiagnosticsNonceId: RedemptionNonceId
@@ -26,7 +26,7 @@ export interface Stage2ExternalDispatchInput {
 export type ConsumeRedemptionNonceOutcome =
   | {
       readonly status: 'consumed'
-      readonly record: Stage2RedemptionNonceRecord
+      readonly record: ArtifactRedemptionNonceRecord
     }
   | { readonly status: 'not_found' }
   | { readonly status: 'expired' }
@@ -35,28 +35,31 @@ export type ConsumeRedemptionNonceOutcome =
   | { readonly status: 'payload_too_large' }
 
 /**
- * Dispatches hardened Stage-2 cloud KVM verification runs (ADR 0012 §5).
- * Receives ONLY opaque one-time Worker-mediated redemption nonces — never raw
- * R2/S3 presigned URLs or bucket credentials.
+ * Dispatches isolated cloud Device Verification (KVM / emulator) runs
+ * (ADR 0012 §5). Receives ONLY opaque one-time Worker-mediated redemption
+ * nonces — never raw R2/S3 presigned URLs or bucket credentials.
  */
-export interface Stage2RunnerPortShape {
+export interface DeviceRunnerPortShape {
   readonly dispatchWorkflow: (
-    input: Stage2ExternalDispatchInput,
-  ) => Effect.Effect<{ readonly workflowRunId: number }, Stage2SecurityError>
+    input: DeviceExternalDispatchInput,
+  ) => Effect.Effect<
+    { readonly workflowRunId: number },
+    DeviceVerificationSecurityError
+  >
 }
 
-export class Stage2RunnerPort extends Context.Service<
-  Stage2RunnerPort,
-  Stage2RunnerPortShape
->()('@patchplane/core/ports/Stage2RunnerPort') {}
+export class DeviceRunnerPort extends Context.Service<
+  DeviceRunnerPort,
+  DeviceRunnerPortShape
+>()('@patchplane/core/ports/DeviceRunnerPort') {}
 
 /**
- * Persistence boundary for Stage-2 dispatch provenance records and single-use
- * Worker-mediated R2 redemption nonces.
+ * Persistence boundary for Device Verification dispatch provenance records and
+ * single-use Worker-mediated R2 artifact redemption nonces.
  */
-export interface Stage2StateStoreShape {
+export interface DeviceVerificationStateStoreShape {
   readonly saveDispatchRecord: (
-    record: Stage2DispatchRecord,
+    record: DeviceVerificationDispatchRecord,
   ) => Effect.Effect<void, StoragePersistenceError>
 
   /**
@@ -65,15 +68,15 @@ export interface Stage2StateStoreShape {
    */
   readonly bindWorkflowRunIdOnce: (input: {
     readonly organizationId: OrganizationId
-    readonly dispatchId: Stage2DispatchId
+    readonly dispatchId: DeviceDispatchId
     readonly workflowRunId: number
   }) => Effect.Effect<boolean, StoragePersistenceError>
 
   readonly getDispatchRecord: (input: {
     readonly organizationId: OrganizationId
-    readonly dispatchId: Stage2DispatchId
+    readonly dispatchId: DeviceDispatchId
   }) => Effect.Effect<
-    Option.Option<Stage2DispatchRecord>,
+    Option.Option<DeviceVerificationDispatchRecord>,
     StoragePersistenceError
   >
 
@@ -84,18 +87,18 @@ export interface Stage2StateStoreShape {
    */
   readonly finalizeDispatchCallbackOnce: (input: {
     readonly organizationId: OrganizationId
-    readonly dispatchId: Stage2DispatchId
+    readonly dispatchId: DeviceDispatchId
     readonly finalizedAtMs: number
   }) => Effect.Effect<boolean, StoragePersistenceError>
 
   readonly saveRedemptionNonce: (
-    record: Stage2RedemptionNonceRecord,
+    record: ArtifactRedemptionNonceRecord,
   ) => Effect.Effect<void, StoragePersistenceError>
 
   /** Revokes all unconsumed nonces for a failed dispatch immediately. */
   readonly revokeNoncesForDispatch: (input: {
     readonly organizationId: OrganizationId
-    readonly dispatchId: Stage2DispatchId
+    readonly dispatchId: DeviceDispatchId
     readonly revokedAtMs: number
   }) => Effect.Effect<number, StoragePersistenceError>
 
@@ -107,13 +110,13 @@ export interface Stage2StateStoreShape {
   readonly consumeRedemptionNonceAtomic: (input: {
     readonly organizationId: OrganizationId
     readonly nonceId: RedemptionNonceId
-    readonly expectedPurpose: Stage2RedemptionPurpose
+    readonly expectedPurpose: ArtifactRedemptionPurpose
     readonly payloadBytesLength?: number
     readonly nowMs: number
   }) => Effect.Effect<ConsumeRedemptionNonceOutcome, StoragePersistenceError>
 }
 
-export class Stage2StateStore extends Context.Service<
-  Stage2StateStore,
-  Stage2StateStoreShape
->()('@patchplane/core/ports/Stage2RunnerPort/Stage2StateStore') {}
+export class DeviceVerificationStateStore extends Context.Service<
+  DeviceVerificationStateStore,
+  DeviceVerificationStateStoreShape
+>()('@patchplane/core/ports/DeviceRunnerPort/DeviceVerificationStateStore') {}

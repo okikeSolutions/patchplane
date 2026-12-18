@@ -3,15 +3,15 @@ import * as Match from 'effect/Match'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as Str from 'effect/String'
-import { Stage2SecurityError } from './errors.ts'
+import { DeviceVerificationSecurityError } from './errors.ts'
 import {
   AttemptId,
   ChangeRequestKey,
   CommitSha,
+  DeviceDispatchId,
   OrganizationId,
   RedemptionNonceId,
   Sha256Hex,
-  Stage2DispatchId,
   VirtualKeyId,
 } from './ids.ts'
 
@@ -51,19 +51,19 @@ export const DEFAULT_METERING_GATEWAY_POLICY: MeteringGatewayPolicy = {
   mcpStopWindowMs: 5 * 60 * 1_000,
 }
 
-export const Stage2RedemptionPurpose = Schema.Literals([
+export const ArtifactRedemptionPurpose = Schema.Literals([
   'download_apk',
   'download_driver',
   'upload_diagnostics',
 ])
-export type Stage2RedemptionPurpose = typeof Stage2RedemptionPurpose.Type
+export type ArtifactRedemptionPurpose = typeof ArtifactRedemptionPurpose.Type
 
-export const Stage2RedemptionNonceRecord = Schema.Struct({
+export const ArtifactRedemptionNonceRecord = Schema.Struct({
   nonceId: RedemptionNonceId,
   organizationId: OrganizationId,
-  dispatchId: Stage2DispatchId,
+  dispatchId: DeviceDispatchId,
   attemptId: AttemptId,
-  purpose: Stage2RedemptionPurpose,
+  purpose: ArtifactRedemptionPurpose,
   expectedSha256: Schema.optional(Sha256Hex),
   maxBytes: Schema.Int.check(Schema.isGreaterThan(0)),
   issuedAtMs: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
@@ -72,11 +72,11 @@ export const Stage2RedemptionNonceRecord = Schema.Struct({
     Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   ),
 })
-export type Stage2RedemptionNonceRecord =
-  typeof Stage2RedemptionNonceRecord.Type
+export type ArtifactRedemptionNonceRecord =
+  typeof ArtifactRedemptionNonceRecord.Type
 
-export const Stage2DispatchRecord = Schema.Struct({
-  dispatchId: Stage2DispatchId,
+export const DeviceVerificationDispatchRecord = Schema.Struct({
+  dispatchId: DeviceDispatchId,
   organizationId: OrganizationId,
   changeRequestKey: ChangeRequestKey,
   attemptId: AttemptId,
@@ -93,10 +93,11 @@ export const Stage2DispatchRecord = Schema.Struct({
     Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   ),
 })
-export type Stage2DispatchRecord = typeof Stage2DispatchRecord.Type
+export type DeviceVerificationDispatchRecord =
+  typeof DeviceVerificationDispatchRecord.Type
 
-export const Stage2CallbackPayload = Schema.Struct({
-  dispatchId: Stage2DispatchId,
+export const DeviceVerificationCallbackPayload = Schema.Struct({
+  dispatchId: DeviceDispatchId,
   workflowRunId: Schema.Int.check(Schema.isGreaterThan(0)),
   workflowId: Schema.NonEmptyString,
   headSha: CommitSha,
@@ -106,9 +107,10 @@ export const Stage2CallbackPayload = Schema.Struct({
   passed: Schema.Boolean,
   summaryCode: Schema.NonEmptyString,
 })
-export type Stage2CallbackPayload = typeof Stage2CallbackPayload.Type
+export type DeviceVerificationCallbackPayload =
+  typeof DeviceVerificationCallbackPayload.Type
 
-export const Stage2WorkflowDefinitionCheck = Schema.Struct({
+export const DeviceVerificationWorkflowCheck = Schema.Struct({
   dispatchesDefaultBranchOnly: Schema.Boolean,
   checksOutPrHead: Schema.Boolean,
   permissionsEmpty: Schema.Boolean,
@@ -116,20 +118,20 @@ export const Stage2WorkflowDefinitionCheck = Schema.Struct({
   targetRepoVisibility: Schema.Literals(['private', 'public']),
   runnerRepoIsDedicatedPrivate: Schema.Boolean,
 })
-export type Stage2WorkflowDefinitionCheck =
-  typeof Stage2WorkflowDefinitionCheck.Type
+export type DeviceVerificationWorkflowCheck =
+  typeof DeviceVerificationWorkflowCheck.Type
 
 /**
- * Pure static validation of a Stage-2 GitHub Actions KVM dispatch contract
+ * Pure static validation of a cloud Device Verification KVM dispatch contract
  * (ADR 0012 §5 / S-12 / N-3):
  * - Default-branch workflow dispatch only; zero PR-head checkout.
  * - `permissions: {}` (no `id-token`, no repo/cloud secrets).
  * - Zero `actions/cache` reads or writes.
  * - Public target repositories require a dedicated private runner repo.
  */
-export const validateStage2DispatchContract = (
-  check: Stage2WorkflowDefinitionCheck,
-): Option.Option<Stage2SecurityError> =>
+export const validateDeviceVerificationDispatchContract = (
+  check: DeviceVerificationWorkflowCheck,
+): Option.Option<DeviceVerificationSecurityError> =>
   Match.value({
     nonDefault: !check.dispatchesDefaultBranchOnly,
     prHeadCheckout: check.checksOutPrHead,
@@ -141,36 +143,40 @@ export const validateStage2DispatchContract = (
   }).pipe(
     Match.when({ nonDefault: true }, () =>
       Option.some(
-        Stage2SecurityError.make({
+        DeviceVerificationSecurityError.make({
           reason: 'non_default_branch_dispatch_forbidden',
         }),
       ),
     ),
     Match.when({ prHeadCheckout: true }, () =>
       Option.some(
-        Stage2SecurityError.make({ reason: 'pr_head_checkout_forbidden' }),
+        DeviceVerificationSecurityError.make({
+          reason: 'pr_head_checkout_forbidden',
+        }),
       ),
     ),
     Match.when({ nonEmptyPerms: true }, () =>
       Option.some(
-        Stage2SecurityError.make({
+        DeviceVerificationSecurityError.make({
           reason: 'non_empty_workflow_permissions',
         }),
       ),
     ),
     Match.when({ cacheEnabled: true }, () =>
       Option.some(
-        Stage2SecurityError.make({ reason: 'actions_cache_forbidden' }),
+        DeviceVerificationSecurityError.make({
+          reason: 'actions_cache_forbidden',
+        }),
       ),
     ),
     Match.when({ publicWithoutDedicatedRunner: true }, () =>
       Option.some(
-        Stage2SecurityError.make({
+        DeviceVerificationSecurityError.make({
           reason: 'public_repo_requires_dedicated_runner',
         }),
       ),
     ),
-    Match.orElse(() => Option.none<Stage2SecurityError>()),
+    Match.orElse(() => Option.none<DeviceVerificationSecurityError>()),
   )
 
 /**
@@ -250,14 +256,14 @@ const FORBIDDEN_HOST_EXEC_TOKENS: ReadonlyArray<RegExp> = [
 ]
 
 /**
- * Statically validates a Stage-2 Maestro / mobile test driver using a strict
- * UI-command allowlist and banning GraalJS `${...}`, quoted/escaped YAML keys,
- * inline flow maps, and host-executing primitives (`runScript`, `evalScript`,
- * `runFlow`, `http`) (ADR 0012 §5.3).
+ * Statically validates a Device Verification Maestro / mobile test driver using
+ * a strict UI-command allowlist and banning GraalJS `${...}`, quoted/escaped
+ * YAML keys, inline flow maps, and host-executing primitives (`runScript`,
+ * `evalScript`, `runFlow`, `http`) (ADR 0012 §5.3).
  */
-export const validateSafeStage2TestDriver = (
+export const validateSafeDeviceTestDriver = (
   driverSource: string,
-): Option.Option<Stage2SecurityError> => {
+): Option.Option<DeviceVerificationSecurityError> => {
   const normalized = Str.replace(/\r\n/g, '\n')(driverSource)
   const upfrontDetail = Match.value({
     empty: Str.trim(normalized) === '',
@@ -273,7 +279,7 @@ export const validateSafeStage2TestDriver = (
   )
   if (upfrontDetail !== undefined) {
     return Option.some(
-      Stage2SecurityError.make({
+      DeviceVerificationSecurityError.make({
         reason: 'forbidden_driver_primitive',
         detail: upfrontDetail,
       }),
@@ -315,7 +321,7 @@ export const validateSafeStage2TestDriver = (
     )
     if (lineViolation !== undefined) {
       return Option.some(
-        Stage2SecurityError.make({
+        DeviceVerificationSecurityError.make({
           reason: 'forbidden_driver_primitive',
           detail: lineViolation,
         }),
