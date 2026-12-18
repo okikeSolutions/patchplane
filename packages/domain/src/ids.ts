@@ -74,6 +74,34 @@ export type WebAuthnCredentialId = typeof WebAuthnCredentialId.Type
 export const McpGrantId = Schema.NonEmptyString.pipe(Schema.brand('McpGrantId'))
 export type McpGrantId = typeof McpGrantId.Type
 
+export const DerivedCheckSetId = Schema.NonEmptyString.pipe(
+  Schema.brand('DerivedCheckSetId'),
+)
+export type DerivedCheckSetId = typeof DerivedCheckSetId.Type
+
+export const CheckIntentId = Schema.NonEmptyString.pipe(
+  Schema.brand('CheckIntentId'),
+)
+export type CheckIntentId = typeof CheckIntentId.Type
+
+export const ChallengeId = Schema.NonEmptyString.pipe(
+  Schema.brand('ChallengeId'),
+)
+export type ChallengeId = typeof ChallengeId.Type
+
+export const BudgetReservationId = Schema.NonEmptyString.pipe(
+  Schema.brand('BudgetReservationId'),
+)
+export type BudgetReservationId = typeof BudgetReservationId.Type
+
+export const ArtifactId = Schema.NonEmptyString.pipe(Schema.brand('ArtifactId'))
+export type ArtifactId = typeof ArtifactId.Type
+
+export const PatchReportId = Schema.NonEmptyString.pipe(
+  Schema.brand('PatchReportId'),
+)
+export type PatchReportId = typeof PatchReportId.Type
+
 export const CommitSha = Schema.String.pipe(
   Schema.check(Schema.isPattern(/^[a-f0-9]{40}$/)),
   Schema.brand('CommitSha'),

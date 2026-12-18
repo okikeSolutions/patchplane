@@ -8,6 +8,7 @@
     "./postgres/rls": "./src/postgres/rls.ts",
     "./postgres/pg-client": "./src/postgres/pg-client.ts",
     "./postgres/authority-store-pg": "./src/postgres/authority-store-pg.ts",
+    "./postgres/verifier-ledger-store-pg": "./src/postgres/verifier-ledger-store-pg.ts",
     "./workos/workos-auth-plugin": "./src/workos/workos-auth-plugin.ts",
     "./github/github-forge-plugin": "./src/github/github-forge-plugin.ts",
     "./webauthn/simplewebauthn-verifier": "./src/webauthn/simplewebauthn-verifier.ts"

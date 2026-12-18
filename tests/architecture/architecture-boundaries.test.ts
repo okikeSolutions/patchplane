@@ -9,7 +9,7 @@ import * as Schema from 'effect/Schema'
 import * as Str from 'effect/String'
 import { runEffectScenario } from '@patchplane/testing'
 import {
-  PHASE1_MIGRATION_PATH,
+  MIGRATION_PATHS,
   TENANT_SCOPED_TABLES,
 } from '../../packages/plugins/src/postgres/schema-manifest.ts'
 import {
@@ -490,10 +490,12 @@ describe('Phase 0 Mechanical Architecture & Security Scenarios', () => {
         runEffectScenario(({ given, when, then }) =>
           Effect.gen(function* () {
             const files = yield* given(
-              'the Phase-1 PostgreSQL migration SQL and RLS helper source',
+              'all PostgreSQL migration SQL files and the RLS helper source',
               Effect.all(
                 {
-                  migrationSql: readRepoFile(PHASE1_MIGRATION_PATH),
+                  migrationSql: Effect.forEach(MIGRATION_PATHS, readRepoFile, {
+                    concurrency: 4,
+                  }).pipe(Effect.map(Arr.join('\n'))),
                   rlsHelper: readRepoFile(
                     'packages/plugins/src/postgres/rls.ts',
                   ),

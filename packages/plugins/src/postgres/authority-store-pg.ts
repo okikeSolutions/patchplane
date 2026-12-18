@@ -45,13 +45,10 @@ import {
   WebAuthnChallengeId,
   WebAuthnCredentialId,
 } from '@patchplane/domain/ids'
+import { PgBigIntSafeInt } from './pg-codecs.ts'
 import { withTenantTransaction } from './rls.ts'
 
-/**
- * PostgreSQL `BIGINT` (`int8`) columns are returned as decimal strings by
- * `@effect/sql-pg` (and as numbers by in-process drivers). Decode both cleanly.
- */
-const PgBigIntFinite = Schema.Union([Schema.Finite, Schema.FiniteFromString])
+const PgBigIntFinite = PgBigIntSafeInt
 
 const PgBigIntGitHubUserId = PgBigIntFinite.pipe(Schema.decodeTo(GitHubUserId))
 
