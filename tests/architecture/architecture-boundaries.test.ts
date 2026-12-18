@@ -196,10 +196,14 @@ const scanWebAstForUnsafeSinks = (
   const parsed = parseSourceAst({ file, source })
   const violations: Array<string> = []
   walkAstNodes(parsed.program, (node) => {
-    if (node.type !== 'CallExpression') return
-    if (!Predicate.isReadonlyObject(node.callee)) return
+    if (
+      node.type !== 'CallExpression' ||
+      !Predicate.isReadonlyObject(node.callee) ||
+      node.callee.type !== 'MemberExpression'
+    ) {
+      return
+    }
     const callee = node.callee
-    if (callee.type !== 'MemberExpression') return
     const propName: string | undefined = Match.value(callee.computed).pipe(
       Match.when(false, () => {
         if (

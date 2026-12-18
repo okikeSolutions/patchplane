@@ -11,7 +11,6 @@ import * as Effect from 'effect/Effect'
 import * as HttpClient from 'effect/http/HttpClient'
 import * as Layer from 'effect/Layer'
 import * as Match from 'effect/Match'
-import * as Option from 'effect/Option'
 import * as Redacted from 'effect/Redacted'
 import * as Schema from 'effect/Schema'
 import * as Str from 'effect/String'
@@ -353,19 +352,21 @@ export const GitHubForgePluginBaseLayer = Layer.effect(
       }) =>
         Effect.gen(function* () {
           yield* verifyWebhookSignature({ rawBody, signatureHeader })
-          const trimmedDeliveryGuid = Str.trim(deliveryGuid)
-          if (trimmedDeliveryGuid === '') {
-            return yield* ForgeWebhookError.make({
-              reason: 'invalid_payload',
-            })
-          }
-          const decodedOpt = decodeIssueCommentPayload(rawBody)
-          if (Option.isNone(decodedOpt)) {
-            return yield* ForgeWebhookError.make({
-              reason: 'invalid_payload',
-            })
-          }
-          const payload = decodedOpt.value
+          const trimmedDeliveryGuid = yield* Effect.succeed(
+            Str.trim(deliveryGuid),
+          ).pipe(
+            Effect.filterOrFail(
+              (guid) => guid !== '',
+              () => ForgeWebhookError.make({ reason: 'invalid_payload' }),
+            ),
+          )
+          const payload = yield* Effect.fromOption(
+            decodeIssueCommentPayload(rawBody),
+          ).pipe(
+            Effect.mapError(() =>
+              ForgeWebhookError.make({ reason: 'invalid_payload' }),
+            ),
+          )
           const webhookRejection = Match.value({
             unsupportedAction: payload.action !== 'created',
             notPr:

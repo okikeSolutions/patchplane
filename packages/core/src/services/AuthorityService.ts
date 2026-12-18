@@ -236,14 +236,22 @@ export const AuthorityServiceLive = Layer.effect(
     const executeCommand: AuthorityServiceShape['executeCommand'] = Effect.fn(
       'AuthorityService.executeCommand',
     )(function* (input) {
-      const maybeCommand = yield* store.getCommand({
-        organizationId: input.organizationId,
-        commandId: input.commandId,
-      })
-      if (Option.isNone(maybeCommand)) {
-        return yield* CommandNotFoundError.make({ commandId: input.commandId })
-      }
-      const command = maybeCommand.value
+      const command = yield* store
+        .getCommand({
+          organizationId: input.organizationId,
+          commandId: input.commandId,
+        })
+        .pipe(
+          Effect.flatMap(
+            Option.match({
+              onNone: () =>
+                Effect.fail(
+                  CommandNotFoundError.make({ commandId: input.commandId }),
+                ),
+              onSome: Effect.succeed,
+            }),
+          ),
+        )
       const executeDenial = Match.value({
         tenantMismatch:
           command.organizationId !== input.organizationId ||
@@ -361,55 +369,66 @@ export const AuthorityServiceLive = Layer.effect(
                   surface: command.actor.surface,
                 })
               }
-              const maybeGrant = yield* store.getMcpGrant({
-                organizationId: input.organizationId,
-                grantId,
-              })
-              if (Option.isNone(maybeGrant)) {
-                yield* recordMcpGrantDenied('grant_invalid_or_revoked')
-                return yield* deny({
-                  reason: 'grant_invalid_or_revoked',
-                  surface: command.actor.surface,
+              const grant = yield* store
+                .getMcpGrant({
+                  organizationId: input.organizationId,
+                  grantId,
                 })
-              }
-              const grant = maybeGrant.value
-              if (
-                grant.revokedAtMs !== undefined ||
-                nowMs > grant.expiresAtMs ||
-                nowMs > grant.idleExpiresAtMs ||
-                grant.usedCalls >= grant.maxCalls
-              ) {
-                yield* recordMcpGrantDenied('grant_invalid_or_revoked')
-                return yield* deny({
-                  reason: 'grant_invalid_or_revoked',
-                  surface: command.actor.surface,
-                })
-              }
-              // Normative S-05 7-tuple binding (fail-closed on oauthClientId, tokenId, grantedByUserId)
-              if (
-                grant.organizationId !== input.organizationId ||
-                grant.repositoryNodeId !== parts.repositoryNodeId ||
-                grant.changeRequestKey !== command.changeRequestKey ||
-                grant.grantedByUserId !== command.actor.userId ||
-                command.actor.oauthClientId === undefined ||
-                grant.oauthClientId !== command.actor.oauthClientId ||
-                command.actor.tokenId === undefined ||
-                grant.tokenId !== command.actor.tokenId
-              ) {
-                yield* recordMcpGrantDenied('grant_scope_mismatch')
-                return yield* deny({
-                  reason: 'grant_scope_mismatch',
-                  surface: command.actor.surface,
-                })
-              }
-              const allowedByGrant = Arr.some(
-                grant.allowedKeys,
-                (k) => k === command.configKey,
+                .pipe(
+                  Effect.flatMap(
+                    Option.match({
+                      onNone: () =>
+                        recordMcpGrantDenied('grant_invalid_or_revoked').pipe(
+                          Effect.andThen(
+                            deny({
+                              reason: 'grant_invalid_or_revoked',
+                              surface: command.actor.surface,
+                            }),
+                          ),
+                        ),
+                      onSome: Effect.succeed,
+                    }),
+                  ),
+                )
+              const grantDenial = Match.value({
+                expiredOrRevoked:
+                  grant.revokedAtMs !== undefined ||
+                  nowMs > grant.expiresAtMs ||
+                  nowMs > grant.idleExpiresAtMs ||
+                  grant.usedCalls >= grant.maxCalls,
+                // Normative S-05 7-tuple binding (fail-closed on oauthClientId, tokenId, grantedByUserId)
+                scopeMismatch:
+                  grant.organizationId !== input.organizationId ||
+                  grant.repositoryNodeId !== parts.repositoryNodeId ||
+                  grant.changeRequestKey !== command.changeRequestKey ||
+                  grant.grantedByUserId !== command.actor.userId ||
+                  command.actor.oauthClientId === undefined ||
+                  grant.oauthClientId !== command.actor.oauthClientId ||
+                  command.actor.tokenId === undefined ||
+                  grant.tokenId !== command.actor.tokenId,
+                disallowedKey: !Arr.some(
+                  grant.allowedKeys,
+                  (k) => k === command.configKey,
+                ),
+              }).pipe(
+                Match.when(
+                  { expiredOrRevoked: true },
+                  () => 'grant_invalid_or_revoked' as const,
+                ),
+                Match.when(
+                  { scopeMismatch: true },
+                  () => 'grant_scope_mismatch' as const,
+                ),
+                Match.when(
+                  { disallowedKey: true },
+                  () => 'disallowed_config_key' as const,
+                ),
+                Match.orElse(() => undefined),
               )
-              if (!allowedByGrant) {
-                yield* recordMcpGrantDenied('disallowed_config_key')
+              if (grantDenial !== undefined) {
+                yield* recordMcpGrantDenied(grantDenial)
                 return yield* deny({
-                  reason: 'disallowed_config_key',
+                  reason: grantDenial,
                   surface: command.actor.surface,
                 })
               }
@@ -510,68 +529,70 @@ export const AuthorityServiceLive = Layer.effect(
             requireWrite: true,
           })
 
-          const maybeChallenge = yield* store.getWebAuthnChallenge({
-            organizationId: input.organizationId,
-            challengeId: input.webauthnChallengeId,
-          })
-          if (Option.isNone(maybeChallenge)) {
-            return yield* deny({
-              reason: 'challenge_invalid_or_expired',
-              surface: 'web_inbox',
+          const challenge = yield* store
+            .getWebAuthnChallenge({
+              organizationId: input.organizationId,
+              challengeId: input.webauthnChallengeId,
             })
-          }
-          const challenge = maybeChallenge.value
-          if (
-            challenge.expiresAtMs < challenge.createdAtMs ||
-            challenge.expiresAtMs - challenge.createdAtMs >
-              WEBAUTHN_CHALLENGE_MAX_TTL_MS
-          ) {
+            .pipe(
+              Effect.flatMap(
+                Option.match({
+                  onNone: () =>
+                    deny({
+                      reason: 'challenge_invalid_or_expired',
+                      surface: 'web_inbox',
+                    }),
+                  onSome: Effect.succeed,
+                }),
+              ),
+            )
+          const challengeDenial = Match.value({
+            ttlExceeded:
+              challenge.expiresAtMs < challenge.createdAtMs ||
+              challenge.expiresAtMs - challenge.createdAtMs >
+                WEBAUTHN_CHALLENGE_MAX_TTL_MS,
+            invalidOrExpired:
+              challenge.consumedAtMs !== undefined ||
+              nowMs > challenge.expiresAtMs ||
+              challenge.organizationId !== input.organizationId ||
+              challenge.commandId !== command.commandId ||
+              challenge.changeRequestKey !== command.changeRequestKey ||
+              challenge.actorUserId !== input.confirmingUserId,
+          }).pipe(
+            Match.when(
+              { ttlExceeded: true },
+              () => 'challenge_ttl_exceeded' as const,
+            ),
+            Match.when(
+              { invalidOrExpired: true },
+              () => 'challenge_invalid_or_expired' as const,
+            ),
+            Match.orElse(() => undefined),
+          )
+          if (challengeDenial !== undefined) {
             return yield* deny({
-              reason: 'challenge_ttl_exceeded',
-              surface: 'web_inbox',
-            })
-          }
-          if (
-            challenge.consumedAtMs !== undefined ||
-            nowMs > challenge.expiresAtMs ||
-            challenge.organizationId !== input.organizationId ||
-            challenge.commandId !== command.commandId ||
-            challenge.changeRequestKey !== command.changeRequestKey ||
-            challenge.actorUserId !== input.confirmingUserId
-          ) {
-            return yield* deny({
-              reason: 'challenge_invalid_or_expired',
-              surface: 'web_inbox',
-            })
-          }
-
-          const maybeProof = yield* store.getWebAuthnProofForChallenge({
-            organizationId: input.organizationId,
-            challengeId: challenge.challengeId,
-          })
-          if (Option.isNone(maybeProof)) {
-            return yield* deny({
-              reason: 'webauthn_required',
-              surface: 'web_inbox',
-            })
-          }
-          const proof = maybeProof.value
-          if (!proof.userVerified) {
-            return yield* deny({
-              reason: 'webauthn_user_verification_required',
-              surface: 'web_inbox',
-            })
-          }
-          if (
-            proof.rpId !== policy.expectedInboxRpId ||
-            challenge.rpId !== policy.expectedInboxRpId
-          ) {
-            return yield* deny({
-              reason: 'webauthn_rp_id_mismatch',
+              reason: challengeDenial,
               surface: 'web_inbox',
             })
           }
 
+          const proof = yield* store
+            .getWebAuthnProofForChallenge({
+              organizationId: input.organizationId,
+              challengeId: challenge.challengeId,
+            })
+            .pipe(
+              Effect.flatMap(
+                Option.match({
+                  onNone: () =>
+                    deny({
+                      reason: 'webauthn_required',
+                      surface: 'web_inbox',
+                    }),
+                  onSome: Effect.succeed,
+                }),
+              ),
+            )
           const canonicalDigest = computeWebAuthnChallengeDigest({
             commandId: command.commandId,
             actionKind: command.actionKind,
@@ -582,42 +603,75 @@ export const AuthorityServiceLive = Layer.effect(
             nonce: challenge.nonce,
             expiresAtMs: challenge.expiresAtMs,
           })
-          if (
-            challenge.expectedDigest !== canonicalDigest ||
-            proof.presentedDigest !== canonicalDigest
-          ) {
+          const proofDenial = Match.value({
+            unverifiedUser: !proof.userVerified,
+            rpIdMismatch:
+              proof.rpId !== policy.expectedInboxRpId ||
+              challenge.rpId !== policy.expectedInboxRpId,
+            digestMismatch:
+              challenge.expectedDigest !== canonicalDigest ||
+              proof.presentedDigest !== canonicalDigest,
+          }).pipe(
+            Match.when(
+              { unverifiedUser: true },
+              () => 'webauthn_user_verification_required' as const,
+            ),
+            Match.when(
+              { rpIdMismatch: true },
+              () => 'webauthn_rp_id_mismatch' as const,
+            ),
+            Match.when(
+              { digestMismatch: true },
+              () => 'challenge_digest_mismatch' as const,
+            ),
+            Match.orElse(() => undefined),
+          )
+          if (proofDenial !== undefined) {
             return yield* deny({
-              reason: 'challenge_digest_mismatch',
+              reason: proofDenial,
               surface: 'web_inbox',
             })
           }
 
-          const maybeCredential = yield* store.getWebAuthnCredential({
-            organizationId: input.organizationId,
-            userId: input.confirmingUserId,
-            credentialId: proof.credentialId,
-          })
-          if (Option.isNone(maybeCredential)) {
-            return yield* deny({
-              reason: 'webauthn_required',
-              surface: 'web_inbox',
+          const credential = yield* store
+            .getWebAuthnCredential({
+              organizationId: input.organizationId,
+              userId: input.confirmingUserId,
+              credentialId: proof.credentialId,
             })
-          }
-          const credential = maybeCredential.value
-          if (credential.rpId !== policy.expectedInboxRpId) {
+            .pipe(
+              Effect.flatMap(
+                Option.match({
+                  onNone: () =>
+                    deny({
+                      reason: 'webauthn_required',
+                      surface: 'web_inbox',
+                    }),
+                  onSome: Effect.succeed,
+                }),
+              ),
+            )
+          const credentialDenial = Match.value({
+            rpIdMismatch: credential.rpId !== policy.expectedInboxRpId,
+            // WebAuthn L3: synced passkeys may report signCount === 0, whereas
+            // hardware authenticators with non-zero counters must strictly increase.
+            signCountRollback:
+              (credential.signCount > 0 || proof.signCount > 0) &&
+              proof.signCount <= credential.signCount,
+          }).pipe(
+            Match.when(
+              { rpIdMismatch: true },
+              () => 'webauthn_rp_id_mismatch' as const,
+            ),
+            Match.when(
+              { signCountRollback: true },
+              () => 'webauthn_sign_count_rollback' as const,
+            ),
+            Match.orElse(() => undefined),
+          )
+          if (credentialDenial !== undefined) {
             return yield* deny({
-              reason: 'webauthn_rp_id_mismatch',
-              surface: 'web_inbox',
-            })
-          }
-          // WebAuthn L3: synced passkeys may report signCount === 0, whereas
-          // hardware authenticators with non-zero counters must strictly increase.
-          if (
-            (credential.signCount > 0 || proof.signCount > 0) &&
-            proof.signCount <= credential.signCount
-          ) {
-            return yield* deny({
-              reason: 'webauthn_sign_count_rollback',
+              reason: credentialDenial,
               surface: 'web_inbox',
             })
           }

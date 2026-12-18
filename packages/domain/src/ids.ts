@@ -147,36 +147,21 @@ const decodePrNumberOption = Schema.decodeUnknownOption(PullRequestNumber)
 
 export const parseChangeRequestKey = (
   raw: string,
-): Option.Option<ChangeRequestKeyParts> => {
-  const validKey = decodeChangeRequestKeyOption(raw)
-  if (Option.isNone(validKey)) {
-    return Option.none()
-  }
-  const parts = Str.split(':')(validKey.value)
-  if (parts.length !== 4) {
-    return Option.none()
-  }
-  const [orgRaw, installRaw, repoRaw, prRaw] = parts
-  const organizationId = decodeOrgIdOption(orgRaw)
-  const installationId = decodeInstallIdOption(installRaw)
-  const repositoryNodeId = decodeRepoNodeIdOption(repoRaw)
-  const pullRequestNumber = decodePrNumberOption(Number(prRaw))
-  if (
-    Option.isNone(organizationId) ||
-    Option.isNone(installationId) ||
-    Option.isNone(repositoryNodeId) ||
-    Option.isNone(pullRequestNumber) ||
-    prRaw !== String(pullRequestNumber.value)
-  ) {
-    return Option.none()
-  }
-  return Option.some({
-    organizationId: organizationId.value,
-    installationId: installationId.value,
-    repositoryNodeId: repositoryNodeId.value,
-    pullRequestNumber: pullRequestNumber.value,
-  })
-}
+): Option.Option<ChangeRequestKeyParts> =>
+  decodeChangeRequestKeyOption(raw).pipe(
+    Option.map(Str.split(':')),
+    Option.filter((parts) => parts.length === 4),
+    Option.flatMap(([orgRaw, installRaw, repoRaw, prRaw]) =>
+      Option.all({
+        organizationId: decodeOrgIdOption(orgRaw),
+        installationId: decodeInstallIdOption(installRaw),
+        repositoryNodeId: decodeRepoNodeIdOption(repoRaw),
+        pullRequestNumber: decodePrNumberOption(Number(prRaw)).pipe(
+          Option.filter((num) => prRaw === String(num)),
+        ),
+      }),
+    ),
+  )
 
 export const InterfaceSurface = Schema.Literals([
   'web_inbox',

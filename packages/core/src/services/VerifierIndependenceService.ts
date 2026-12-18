@@ -188,34 +188,38 @@ export const validateAndSealAdaptedCheckSet = (
   VerifierLedgerStore | SecureRandom.SecureRandom
 > =>
   Effect.gen(function* () {
-    if (input.phase2SawGitHistory || input.phase2SawPrNarrative) {
-      return yield* OracleIntegrityViolationError.make({
-        reason: 'phase2_contaminated_with_metadata',
-      })
-    }
-
-    const expectedFrozenDigest = computeFrozenIntentDigest({
-      requirementVersion: input.frozenSet.requirementVersion,
-      baseSha: input.frozenSet.baseSha,
-      intents: input.frozenSet.intents,
-    })
-    if (expectedFrozenDigest !== input.frozenSet.frozenIntentDigest) {
-      return yield* OracleIntegrityViolationError.make({
-        reason: 'frozen_intent_digest_mismatch',
-      })
-    }
-
-    if (!Arr.isReadonlyArrayNonEmpty(input.adaptedBindings)) {
-      return yield* OracleIntegrityViolationError.make({
-        reason: 'unmapped_check_intent',
-        intentId: input.frozenSet.intents[0].intentId,
-      })
-    }
+    const adaptedBindings = yield* Effect.succeed(input.adaptedBindings).pipe(
+      Effect.filterOrFail(
+        () => !input.phase2SawGitHistory && !input.phase2SawPrNarrative,
+        () =>
+          OracleIntegrityViolationError.make({
+            reason: 'phase2_contaminated_with_metadata',
+          }),
+      ),
+      Effect.filterOrFail(
+        () =>
+          computeFrozenIntentDigest({
+            requirementVersion: input.frozenSet.requirementVersion,
+            baseSha: input.frozenSet.baseSha,
+            intents: input.frozenSet.intents,
+          }) === input.frozenSet.frozenIntentDigest,
+        () =>
+          OracleIntegrityViolationError.make({
+            reason: 'frozen_intent_digest_mismatch',
+          }),
+      ),
+      Effect.filterOrFail(Arr.isReadonlyArrayNonEmpty, () =>
+        OracleIntegrityViolationError.make({
+          reason: 'unmapped_check_intent',
+          intentId: input.frozenSet.intents[0].intentId,
+        }),
+      ),
+    )
 
     // Validate all adapted bindings strictly (even on reuse calls) so a tampered
     // or duplicate binding can never sneak past the Phase-2 integrity gate.
     const bindingsByIntent = new Map<string, AdaptedCheckBinding>()
-    for (const binding of input.adaptedBindings) {
+    for (const binding of adaptedBindings) {
       if (bindingsByIntent.has(binding.intentId)) {
         return yield* OracleIntegrityViolationError.make({
           reason: 'duplicate_check_intent',
@@ -280,7 +284,7 @@ export const validateAndSealAdaptedCheckSet = (
       }
     }
 
-    for (const binding of input.adaptedBindings) {
+    for (const binding of adaptedBindings) {
       if (!frozenIntentIds.has(binding.intentId)) {
         return yield* OracleIntegrityViolationError.make({
           reason: 'unknown_adapted_intent',
@@ -336,9 +340,7 @@ export const validateAndSealAdaptedCheckSet = (
           baseSha: input.frozenSet.baseSha,
           frozenIntentDigest: input.frozenSet.frozenIntentDigest,
           challengeParentDigest,
-          adaptedBindingsDigest: computeAdaptedBindingsDigest(
-            input.adaptedBindings,
-          ),
+          adaptedBindingsDigest: computeAdaptedBindingsDigest(adaptedBindings),
         }),
       ),
     )
@@ -389,7 +391,7 @@ export const validateAndSealAdaptedCheckSet = (
       requirementVersion: input.frozenSet.requirementVersion,
       baseSha: input.frozenSet.baseSha,
       frozenIntentDigest: input.frozenSet.frozenIntentDigest,
-      bindings: input.adaptedBindings,
+      bindings: adaptedBindings,
       ...optionalParent,
       ...optionalReason,
     }

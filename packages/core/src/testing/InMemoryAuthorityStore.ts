@@ -343,38 +343,11 @@ export const makeInMemoryAuthorityStore = Effect.gen(function* () {
           >,
           InMemoryStoreState,
         ] => {
-          if (
-            input.committedAtMs - input.verifiedPermissionAtMs >
-            input.livePermissionMaxAgeMs
-          ) {
-            return [
-              Effect.fail(
-                AuthorizationDeniedError.make({
-                  reason: 'stale_github_permission',
-                  surface: input.receiptSurface,
-                }),
-              ),
-              state,
-            ]
-          }
-
           const crKey = tenantKey(
             input.organizationId,
             input.command.changeRequestKey,
           )
           const currentVersion = state.decisionVersions.get(crKey) ?? 0
-          if (input.command.expectedDecisionVersion !== currentVersion) {
-            return [
-              Effect.fail(
-                StaleVersionConflictError.make({
-                  expectedVersion: input.command.expectedDecisionVersion,
-                  actualVersion: currentVersion,
-                }),
-              ),
-              state,
-            ]
-          }
-
           const cmdKey = tenantKey(
             input.organizationId,
             input.command.commandId,
@@ -387,16 +360,40 @@ export const makeInMemoryAuthorityStore = Effect.gen(function* () {
             Match.when(false, () => 'queued' as const),
             Match.exhaustive,
           )
-          if (latestCmd === undefined || latestCmd.status !== expectedStatus) {
-            return [
-              Effect.fail(
-                AuthorizationDeniedError.make({
-                  reason: 'command_not_pending',
-                  surface: input.receiptSurface,
-                }),
-              ),
-              state,
-            ]
+          const precheckFailure:
+            | AuthorizationDeniedError
+            | StaleVersionConflictError
+            | undefined = Match.value({
+            stalePermission:
+              input.committedAtMs - input.verifiedPermissionAtMs >
+              input.livePermissionMaxAgeMs,
+            versionConflict:
+              input.command.expectedDecisionVersion !== currentVersion,
+            commandNotPending:
+              latestCmd === undefined || latestCmd.status !== expectedStatus,
+          }).pipe(
+            Match.when({ stalePermission: true }, () =>
+              AuthorizationDeniedError.make({
+                reason: 'stale_github_permission',
+                surface: input.receiptSurface,
+              }),
+            ),
+            Match.when({ versionConflict: true }, () =>
+              StaleVersionConflictError.make({
+                expectedVersion: input.command.expectedDecisionVersion,
+                actualVersion: currentVersion,
+              }),
+            ),
+            Match.when({ commandNotPending: true }, () =>
+              AuthorizationDeniedError.make({
+                reason: 'command_not_pending',
+                surface: input.receiptSurface,
+              }),
+            ),
+            Match.orElse(() => undefined),
+          )
+          if (precheckFailure !== undefined) {
+            return [Effect.fail(precheckFailure), state]
           }
 
           let nextChallenges = state.challenges

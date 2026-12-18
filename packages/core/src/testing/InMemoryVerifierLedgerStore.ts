@@ -238,7 +238,25 @@ export const makeInMemoryVerifierLedgerStore: Effect.Effect<{
             ]
           }
 
-          const crDenial = Match.value({
+          const iKey = installScopeKey(
+            input.organizationId,
+            input.installationId,
+          )
+          const installLedger = ensureScopeLedger(
+            state.scopeLedgers.get(iKey),
+            input.policy.installationRollingCapMicroCents,
+            input.policy.rollingWindowMs,
+            input.nowMs,
+          )
+          const oKey = orgScopeKey(input.organizationId)
+          const orgLedger = ensureScopeLedger(
+            state.scopeLedgers.get(oKey),
+            input.policy.organizationRollingCapMicroCents,
+            input.policy.rollingWindowMs,
+            input.nowMs,
+          )
+
+          const denialReason = Match.value({
             installMismatch: budget.installationId !== input.installationId,
             unapprovedFork:
               budget.prTrustOrigin === 'external_fork' &&
@@ -253,6 +271,16 @@ export const makeInMemoryVerifierLedgerStore: Effect.Effect<{
               budget.capMicroCents -
                 budget.spentMicroCents -
                 budget.reservedMicroCents,
+            exceedsInstallCap:
+              input.worstCaseMicroCents >
+              installLedger.capMicroCents -
+                installLedger.spentMicroCents -
+                installLedger.reservedMicroCents,
+            exceedsOrgCap:
+              input.worstCaseMicroCents >
+              orgLedger.capMicroCents -
+                orgLedger.spentMicroCents -
+                orgLedger.reservedMicroCents,
           }).pipe(
             Match.when(
               { installMismatch: true },
@@ -270,64 +298,21 @@ export const makeInMemoryVerifierLedgerStore: Effect.Effect<{
               { exceedsCrCap: true },
               () => 'change_request_cap_exceeded' as const,
             ),
+            Match.when(
+              { exceedsInstallCap: true },
+              () => 'installation_cap_exceeded' as const,
+            ),
+            Match.when(
+              { exceedsOrgCap: true },
+              () => 'organization_cap_exceeded' as const,
+            ),
             Match.orElse(() => undefined),
           )
-          if (crDenial !== undefined) {
+          if (denialReason !== undefined) {
             return [
               Result.fail(
                 BudgetDeniedError.make({
-                  reason: crDenial,
-                  changeRequestKey: input.changeRequestKey,
-                }),
-              ),
-              state,
-            ]
-          }
-
-          const iKey = installScopeKey(
-            input.organizationId,
-            input.installationId,
-          )
-          const installLedger = ensureScopeLedger(
-            state.scopeLedgers.get(iKey),
-            input.policy.installationRollingCapMicroCents,
-            input.policy.rollingWindowMs,
-            input.nowMs,
-          )
-          if (
-            input.worstCaseMicroCents >
-            installLedger.capMicroCents -
-              installLedger.spentMicroCents -
-              installLedger.reservedMicroCents
-          ) {
-            return [
-              Result.fail(
-                BudgetDeniedError.make({
-                  reason: 'installation_cap_exceeded',
-                  changeRequestKey: input.changeRequestKey,
-                }),
-              ),
-              state,
-            ]
-          }
-
-          const oKey = orgScopeKey(input.organizationId)
-          const orgLedger = ensureScopeLedger(
-            state.scopeLedgers.get(oKey),
-            input.policy.organizationRollingCapMicroCents,
-            input.policy.rollingWindowMs,
-            input.nowMs,
-          )
-          if (
-            input.worstCaseMicroCents >
-            orgLedger.capMicroCents -
-              orgLedger.spentMicroCents -
-              orgLedger.reservedMicroCents
-          ) {
-            return [
-              Result.fail(
-                BudgetDeniedError.make({
-                  reason: 'organization_cap_exceeded',
+                  reason: denialReason,
                   changeRequestKey: input.changeRequestKey,
                 }),
               ),

@@ -4,7 +4,8 @@
  *   `Match.value(...)` from `effect/Match`, `Boolean.match(...)`, `Option.match(...)`, or explicit `if / else`.
  * - `patchplane-effect/prefer-match`: Bans `switch` statements, any `if / else if` chains,
  *   consecutive literal-equality `if (...) return` chains on the same subject (2+),
- *   and consecutive early-return `if (...) return` guard chains (3+), guiding code toward `effect/Match`.
+ *   and early-return `if (...) return` guard chains (3+, even when separated by pure `const` declarations),
+ *   guiding code toward `effect/Match` or `Effect.filterOrFail(...)`.
  */
 
 function unwrapExpr(node) {
@@ -139,6 +140,39 @@ function countIfChainBranches(node) {
   return count
 }
 
+function containsYieldExpression(node) {
+  if (!node || typeof node !== 'object') return false
+  if (node.type === 'YieldExpression' || node.type === 'AwaitExpression') {
+    return true
+  }
+  if (
+    node.type === 'FunctionExpression' ||
+    node.type === 'FunctionDeclaration' ||
+    node.type === 'ArrowFunctionExpression'
+  ) {
+    return false
+  }
+  for (const [key, value] of Object.entries(node)) {
+    if (key === 'parent' || key === 'loc' || key === 'range') continue
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (containsYieldExpression(item)) return true
+      }
+    } else if (value && typeof value === 'object' && 'type' in value) {
+      if (containsYieldExpression(value)) return true
+    }
+  }
+  return false
+}
+
+function isPureConstDeclaration(stmt) {
+  return (
+    stmt.type === 'VariableDeclaration' &&
+    stmt.kind === 'const' &&
+    !containsYieldExpression(stmt)
+  )
+}
+
 const plugin = {
   meta: {
     name: 'patchplane-effect',
@@ -185,7 +219,7 @@ const plugin = {
         type: 'suggestion',
         docs: {
           description:
-            'Prefer `Match.value(...)` from `effect/Match` over `switch`, `if / else if` chains, consecutive literal-equality `if (...) return` chains (2+), and consecutive early-return `if (...) return` guard chains (3+).',
+            'Prefer `Match.value(...)` from `effect/Match` or `Effect.filterOrFail(...)` over `switch`, `if / else if` chains, consecutive literal-equality `if (...) return` chains (2+), and early-return `if (...) return` guard chains (3+, even across pure `const` declarations).',
         },
         schema: [],
       },
@@ -215,7 +249,7 @@ const plugin = {
               context.report({
                 node: guardStartNode,
                 message:
-                  'Replace consecutive early-return `if (...) return` guard chains (3+) with `Match.value(...)` from `effect/Match`.',
+                  'Replace early-return `if (...) return` guard chains (3+) with `Match.value(...)` or `Effect.filterOrFail(...)`.',
               })
             }
             guardStartNode = null
@@ -247,6 +281,10 @@ const plugin = {
               } else {
                 flushLiteralRun()
               }
+              continue
+            }
+            if (isPureConstDeclaration(stmt)) {
+              flushLiteralRun()
               continue
             }
             flushLiteralRun()
