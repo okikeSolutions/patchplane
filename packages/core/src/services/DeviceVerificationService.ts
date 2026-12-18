@@ -11,96 +11,97 @@ import {
   sha256BytesHex,
 } from '@patchplane/domain/authority'
 import {
-  Stage2SecurityError,
+  DeviceVerificationSecurityError,
   type StoragePersistenceError,
 } from '@patchplane/domain/errors'
 import {
   type AttemptId,
   type ChangeRequestKey,
   type CommitSha,
+  DeviceDispatchId,
   type OrganizationId,
   RedemptionNonceId,
   type Sha256Hex,
-  Stage2DispatchId,
 } from '@patchplane/domain/ids'
 import {
-  type Stage2CallbackPayload,
-  type Stage2DispatchRecord,
-  type Stage2RedemptionNonceRecord,
-  type Stage2RedemptionPurpose,
-  type Stage2WorkflowDefinitionCheck,
-  validateSafeStage2TestDriver,
-  validateStage2DispatchContract,
+  type ArtifactRedemptionNonceRecord,
+  type ArtifactRedemptionPurpose,
+  type DeviceVerificationCallbackPayload,
+  type DeviceVerificationDispatchRecord,
+  type DeviceVerificationWorkflowCheck,
+  validateDeviceVerificationDispatchContract,
+  validateSafeDeviceTestDriver,
 } from '@patchplane/domain/metering'
 import { withObservedSpan } from '@patchplane/observability/Observability'
 import {
-  Stage2RunnerPort,
-  Stage2StateStore,
-} from '../ports/Stage2RunnerPort.ts'
+  DeviceRunnerPort,
+  DeviceVerificationStateStore,
+} from '../ports/DeviceRunnerPort.ts'
 
-export const STAGE2_NONCE_TTL_MS = 10 * 60 * 1_000
-export const STAGE2_MAX_UPLOAD_BYTES = 100 * 1024 * 1024
+export const DEVICE_VERIFICATION_NONCE_TTL_MS = 10 * 60 * 1_000
+export const DEVICE_VERIFICATION_MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 
-export interface DispatchHardenedStage2Input {
+export interface DispatchDeviceVerificationInput {
   readonly organizationId: OrganizationId
   readonly changeRequestKey: ChangeRequestKey
   readonly attemptId: AttemptId
   readonly workflowId: string
   readonly dispatchedDefaultBranchSha: CommitSha
-  readonly workflowDefinitionCheck: Stage2WorkflowDefinitionCheck
+  readonly workflowDefinitionCheck: DeviceVerificationWorkflowCheck
   /** Raw APK bytes streamed through the trusted control plane (never trusting sandbox-reported SHA-256). */
   readonly trustedApkBytes: Uint8Array
-  /** Stage-2 test driver (e.g., Maestro YAML) validated statically before dispatch. */
+  /** Device verification test driver (e.g., Maestro YAML) validated statically before dispatch. */
   readonly testDriverSource: string
   readonly maxUploadBytes?: number
 }
 
-export interface DispatchedStage2Result {
-  readonly dispatchRecord: Stage2DispatchRecord
+export interface DispatchedDeviceVerificationResult {
+  readonly dispatchRecord: DeviceVerificationDispatchRecord
   readonly downloadApkNonceId: RedemptionNonceId
   readonly downloadDriverNonceId: RedemptionNonceId
   readonly uploadDiagnosticsNonceId: RedemptionNonceId
 }
 
-export interface Stage2HardeningServiceShape {
-  readonly dispatchHardenedRun: (
-    input: DispatchHardenedStage2Input,
+export interface DeviceVerificationServiceShape {
+  readonly dispatchDeviceRun: (
+    input: DispatchDeviceVerificationInput,
   ) => Effect.Effect<
-    DispatchedStage2Result,
-    Stage2SecurityError | StoragePersistenceError
+    DispatchedDeviceVerificationResult,
+    DeviceVerificationSecurityError | StoragePersistenceError
   >
 
   readonly redeemOneTimeNonce: (input: {
     readonly organizationId: OrganizationId
     readonly nonceId: RedemptionNonceId
-    readonly expectedPurpose: Stage2RedemptionPurpose
+    readonly expectedPurpose: ArtifactRedemptionPurpose
     readonly payloadBytesLength?: number
   }) => Effect.Effect<
-    Stage2RedemptionNonceRecord,
-    Stage2SecurityError | StoragePersistenceError
+    ArtifactRedemptionNonceRecord,
+    DeviceVerificationSecurityError | StoragePersistenceError
   >
 
   readonly verifyAuthenticatedCallback: (input: {
     readonly organizationId: OrganizationId
-    readonly callback: Stage2CallbackPayload
+    readonly callback: DeviceVerificationCallbackPayload
   }) => Effect.Effect<
     {
       readonly verified: true
-      readonly dispatchId: Stage2DispatchId
+      readonly dispatchId: DeviceDispatchId
       readonly passed: boolean
       readonly summaryCode: string
     },
-    Stage2SecurityError | StoragePersistenceError
+    DeviceVerificationSecurityError | StoragePersistenceError
   >
 }
 
-export class Stage2HardeningService extends Context.Service<
-  Stage2HardeningService,
-  Stage2HardeningServiceShape
->()('@patchplane/core/services/Stage2HardeningService') {}
+export class DeviceVerificationService extends Context.Service<
+  DeviceVerificationService,
+  DeviceVerificationServiceShape
+>()('@patchplane/core/services/DeviceVerificationService') {}
 
 /**
- * Stage-2 cloud Android / KVM supply-chain hardening service (ADR 0012 §5 / S-12 / N-3):
+ * Cloud Device Verification (Android / KVM) supply-chain hardening service
+ * (ADR 0012 §5 / S-12 / N-3):
  * - Enforces default-branch dispatch, zero PR-head checkout, `permissions: {}`,
  *   zero `actions/cache`, and dedicated private runner repos for public targets.
  * - Computes authoritative APK & test-driver SHA-256 strictly in the trusted plane.
@@ -113,30 +114,30 @@ export class Stage2HardeningService extends Context.Service<
  *
  * @stability unstable
  */
-export const Stage2HardeningServiceLive = Layer.effect(
-  Stage2HardeningService,
+export const DeviceVerificationServiceLive = Layer.effect(
+  DeviceVerificationService,
   Effect.gen(function* () {
-    const runner = yield* Stage2RunnerPort
-    const store = yield* Stage2StateStore
+    const runner = yield* DeviceRunnerPort
+    const store = yield* DeviceVerificationStateStore
     const random = yield* SecureRandom.SecureRandom
 
     const issueNonce = (input: {
       readonly organizationId: OrganizationId
-      readonly dispatchId: Stage2DispatchId
+      readonly dispatchId: DeviceDispatchId
       readonly attemptId: AttemptId
-      readonly purpose: Stage2RedemptionPurpose
+      readonly purpose: ArtifactRedemptionPurpose
       readonly expectedSha256?: Sha256Hex
       readonly maxBytes: number
       readonly nowMs: number
     }) =>
       Effect.gen(function* () {
         const entropy = yield* random.randomBytes(32)
-        const nonceId = RedemptionNonceId.make(`s2n_${bytesToHex(entropy)}`)
+        const nonceId = RedemptionNonceId.make(`dvn_${bytesToHex(entropy)}`)
         const optionalDigest = Match.value(input.expectedSha256).pipe(
           Match.when(Match.undefined, () => ({})),
           Match.orElse((expectedSha256) => ({ expectedSha256 })),
         )
-        const record: Stage2RedemptionNonceRecord = {
+        const record: ArtifactRedemptionNonceRecord = {
           nonceId,
           organizationId: input.organizationId,
           dispatchId: input.dispatchId,
@@ -145,26 +146,27 @@ export const Stage2HardeningServiceLive = Layer.effect(
           ...optionalDigest,
           maxBytes: input.maxBytes,
           issuedAtMs: input.nowMs,
-          expiresAtMs: input.nowMs + STAGE2_NONCE_TTL_MS,
+          expiresAtMs: input.nowMs + DEVICE_VERIFICATION_NONCE_TTL_MS,
         }
         yield* store.saveRedemptionNonce(record)
         return nonceId
       })
 
-    const dispatchHardenedRun: Stage2HardeningServiceShape['dispatchHardenedRun'] =
-      Effect.fn('Stage2HardeningService.dispatchHardenedRun')(
+    const dispatchDeviceRun: DeviceVerificationServiceShape['dispatchDeviceRun'] =
+      Effect.fn('DeviceVerificationService.dispatchDeviceRun')(
         function* (input) {
-          const maxUploadBytes = input.maxUploadBytes ?? STAGE2_MAX_UPLOAD_BYTES
+          const maxUploadBytes =
+            input.maxUploadBytes ?? DEVICE_VERIFICATION_MAX_UPLOAD_BYTES
           const precheckFailure = Match.value({
-            contractErr: validateStage2DispatchContract(
+            contractErr: validateDeviceVerificationDispatchContract(
               input.workflowDefinitionCheck,
             ),
-            driverErr: validateSafeStage2TestDriver(input.testDriverSource),
+            driverErr: validateSafeDeviceTestDriver(input.testDriverSource),
             emptyApk: input.trustedApkBytes.byteLength === 0,
             badUploadCap:
               !Number.isSafeInteger(maxUploadBytes) ||
               maxUploadBytes <= 0 ||
-              maxUploadBytes > STAGE2_MAX_UPLOAD_BYTES,
+              maxUploadBytes > DEVICE_VERIFICATION_MAX_UPLOAD_BYTES,
           }).pipe(
             Match.when(
               ({ contractErr }) => Option.isSome(contractErr),
@@ -176,7 +178,7 @@ export const Stage2HardeningServiceLive = Layer.effect(
             ),
             Match.when({ emptyApk: true }, () =>
               Option.some(
-                Stage2SecurityError.make({
+                DeviceVerificationSecurityError.make({
                   reason: 'callback_digest_mismatch',
                   detail: 'empty_apk_payload',
                 }),
@@ -184,13 +186,13 @@ export const Stage2HardeningServiceLive = Layer.effect(
             ),
             Match.when({ badUploadCap: true }, () =>
               Option.some(
-                Stage2SecurityError.make({
+                DeviceVerificationSecurityError.make({
                   reason: 'redemption_payload_too_large',
                   detail: 'invalid_upload_cap',
                 }),
               ),
             ),
-            Match.orElse(() => Option.none<Stage2SecurityError>()),
+            Match.orElse(() => Option.none<DeviceVerificationSecurityError>()),
           )
           if (Option.isSome(precheckFailure)) {
             return yield* precheckFailure.value
@@ -205,9 +207,9 @@ export const Stage2HardeningServiceLive = Layer.effect(
           const rawDispatchId = yield* random.uuidV7()
           const attemptNonceBytes = yield* random.randomBytes(32)
           const attemptNonce = bytesToHex(attemptNonceBytes)
-          const dispatchId = Stage2DispatchId.make(`s2d_${rawDispatchId}`)
+          const dispatchId = DeviceDispatchId.make(`dvd_${rawDispatchId}`)
 
-          const initialRecord: Stage2DispatchRecord = {
+          const initialRecord: DeviceVerificationDispatchRecord = {
             dispatchId,
             organizationId: input.organizationId,
             changeRequestKey: input.changeRequestKey,
@@ -260,7 +262,7 @@ export const Stage2HardeningServiceLive = Layer.effect(
               uploadDiagnosticsNonceId,
             })
             .pipe(
-              withObservedSpan('Stage2HardeningService.dispatchWorkflow', {
+              withObservedSpan('DeviceVerificationService.dispatchWorkflow', {
                 organizationId: input.organizationId,
                 attemptId: input.attemptId,
                 dispatchId,
@@ -285,7 +287,7 @@ export const Stage2HardeningServiceLive = Layer.effect(
             workflowRunId: dispatched.workflowRunId,
           })
           if (!bound) {
-            return yield* Stage2SecurityError.make({
+            return yield* DeviceVerificationSecurityError.make({
               reason: 'callback_provenance_mismatch',
               detail: 'workflow_run_already_bound',
             })
@@ -303,73 +305,75 @@ export const Stage2HardeningServiceLive = Layer.effect(
         },
       )
 
-    const redeemOneTimeNonce: Stage2HardeningServiceShape['redeemOneTimeNonce'] =
-      Effect.fn('Stage2HardeningService.redeemOneTimeNonce')(function* (input) {
-        const badUploadSize =
-          (input.expectedPurpose === 'upload_diagnostics' &&
-            input.payloadBytesLength === undefined) ||
-          (input.payloadBytesLength !== undefined &&
-            (!Number.isSafeInteger(input.payloadBytesLength) ||
-              input.payloadBytesLength < 0))
-        if (badUploadSize) {
-          return yield* Stage2SecurityError.make({
-            reason: 'redemption_payload_too_large',
-            detail: 'invalid_payload_size',
+    const redeemOneTimeNonce: DeviceVerificationServiceShape['redeemOneTimeNonce'] =
+      Effect.fn('DeviceVerificationService.redeemOneTimeNonce')(
+        function* (input) {
+          const badUploadSize =
+            (input.expectedPurpose === 'upload_diagnostics' &&
+              input.payloadBytesLength === undefined) ||
+            (input.payloadBytesLength !== undefined &&
+              (!Number.isSafeInteger(input.payloadBytesLength) ||
+                input.payloadBytesLength < 0))
+          if (badUploadSize) {
+            return yield* DeviceVerificationSecurityError.make({
+              reason: 'redemption_payload_too_large',
+              detail: 'invalid_payload_size',
+            })
+          }
+
+          const nowMs = yield* Clock.currentTimeMillis
+          const optionalSize = Match.value(input.payloadBytesLength).pipe(
+            Match.when(Match.undefined, () => ({})),
+            Match.orElse((payloadBytesLength) => ({ payloadBytesLength })),
+          )
+          const outcome = yield* store.consumeRedemptionNonceAtomic({
+            organizationId: input.organizationId,
+            nonceId: input.nonceId,
+            expectedPurpose: input.expectedPurpose,
+            ...optionalSize,
+            nowMs,
           })
-        }
 
-        const nowMs = yield* Clock.currentTimeMillis
-        const optionalSize = Match.value(input.payloadBytesLength).pipe(
-          Match.when(Match.undefined, () => ({})),
-          Match.orElse((payloadBytesLength) => ({ payloadBytesLength })),
-        )
-        const outcome = yield* store.consumeRedemptionNonceAtomic({
-          organizationId: input.organizationId,
-          nonceId: input.nonceId,
-          expectedPurpose: input.expectedPurpose,
-          ...optionalSize,
-          nowMs,
-        })
+          return yield* Match.value(outcome).pipe(
+            Match.when({ status: 'consumed' }, ({ record }) =>
+              Effect.succeed(record),
+            ),
+            Match.when({ status: 'already_consumed' }, () =>
+              Effect.fail(
+                DeviceVerificationSecurityError.make({
+                  reason: 'redemption_nonce_already_consumed',
+                }),
+              ),
+            ),
+            Match.when({ status: 'payload_too_large' }, () =>
+              Effect.fail(
+                DeviceVerificationSecurityError.make({
+                  reason: 'redemption_payload_too_large',
+                }),
+              ),
+            ),
+            Match.when({ status: 'purpose_mismatch' }, () =>
+              Effect.fail(
+                DeviceVerificationSecurityError.make({
+                  reason: 'redemption_nonce_invalid_or_expired',
+                  detail: 'purpose_mismatch',
+                }),
+              ),
+            ),
+            Match.whenOr({ status: 'not_found' }, { status: 'expired' }, () =>
+              Effect.fail(
+                DeviceVerificationSecurityError.make({
+                  reason: 'redemption_nonce_invalid_or_expired',
+                }),
+              ),
+            ),
+            Match.exhaustive,
+          )
+        },
+      )
 
-        return yield* Match.value(outcome).pipe(
-          Match.when({ status: 'consumed' }, ({ record }) =>
-            Effect.succeed(record),
-          ),
-          Match.when({ status: 'already_consumed' }, () =>
-            Effect.fail(
-              Stage2SecurityError.make({
-                reason: 'redemption_nonce_already_consumed',
-              }),
-            ),
-          ),
-          Match.when({ status: 'payload_too_large' }, () =>
-            Effect.fail(
-              Stage2SecurityError.make({
-                reason: 'redemption_payload_too_large',
-              }),
-            ),
-          ),
-          Match.when({ status: 'purpose_mismatch' }, () =>
-            Effect.fail(
-              Stage2SecurityError.make({
-                reason: 'redemption_nonce_invalid_or_expired',
-                detail: 'purpose_mismatch',
-              }),
-            ),
-          ),
-          Match.whenOr({ status: 'not_found' }, { status: 'expired' }, () =>
-            Effect.fail(
-              Stage2SecurityError.make({
-                reason: 'redemption_nonce_invalid_or_expired',
-              }),
-            ),
-          ),
-          Match.exhaustive,
-        )
-      })
-
-    const verifyAuthenticatedCallback: Stage2HardeningServiceShape['verifyAuthenticatedCallback'] =
-      Effect.fn('Stage2HardeningService.verifyAuthenticatedCallback')(
+    const verifyAuthenticatedCallback: DeviceVerificationServiceShape['verifyAuthenticatedCallback'] =
+      Effect.fn('DeviceVerificationService.verifyAuthenticatedCallback')(
         function* (input) {
           const dispatch = yield* store
             .getDispatchRecord({
@@ -381,7 +385,7 @@ export const Stage2HardeningServiceLive = Layer.effect(
                 Option.match({
                   onNone: () =>
                     Effect.fail(
-                      Stage2SecurityError.make({
+                      DeviceVerificationSecurityError.make({
                         reason: 'callback_provenance_mismatch',
                         detail: 'dispatch_not_found',
                       }),
@@ -414,18 +418,18 @@ export const Stage2HardeningServiceLive = Layer.effect(
               }),
           }).pipe(
             Match.when({ alreadyFinalized: true }, () =>
-              Stage2SecurityError.make({
+              DeviceVerificationSecurityError.make({
                 reason: 'callback_provenance_mismatch',
                 detail: 'callback_already_finalized',
               }),
             ),
             Match.when({ provenanceMismatch: true }, () =>
-              Stage2SecurityError.make({
+              DeviceVerificationSecurityError.make({
                 reason: 'callback_provenance_mismatch',
               }),
             ),
             Match.when({ digestMismatch: true }, () =>
-              Stage2SecurityError.make({
+              DeviceVerificationSecurityError.make({
                 reason: 'callback_digest_mismatch',
               }),
             ),
@@ -442,7 +446,7 @@ export const Stage2HardeningServiceLive = Layer.effect(
             finalizedAtMs: nowMs,
           })
           if (!finalized) {
-            return yield* Stage2SecurityError.make({
+            return yield* DeviceVerificationSecurityError.make({
               reason: 'callback_provenance_mismatch',
               detail: 'callback_already_finalized',
             })
@@ -458,7 +462,7 @@ export const Stage2HardeningServiceLive = Layer.effect(
       )
 
     return {
-      dispatchHardenedRun,
+      dispatchDeviceRun,
       redeemOneTimeNonce,
       verifyAuthenticatedCallback,
     }

@@ -3,16 +3,16 @@ import * as Alchemy from 'alchemy'
 import * as Effect from 'effect/Effect'
 
 /**
- * Patchplane V2 Phase-1 PostgreSQL 17 infrastructure stack powered by
- * `@alchemy.run/neon`.
+ * Patchplane PostgreSQL 17 infrastructure stack powered by `@alchemy.run/neon`.
  *
- * Provisions a Neon PostgreSQL 17 project and applies the Phase-1 authority &
- * `FORCE ROW LEVEL SECURITY` migration (`0001_phase1_authority_and_rls.sql`).
+ * Provisions a Neon PostgreSQL 17 project and applies the SQL migrations
+ * (`0001_authority_and_rls.sql`, `0002_verifier_and_budget.sql`,
+ * `0003_sandboxes_metering_device_verification.sql`).
  * Used for ephemeral live integration test stages (`--stage test-pg17`) and
  * foundation dev planning (`bun run infra:plan`).
  */
 export default Alchemy.Stack(
-  'PatchplanePhase1',
+  'PatchplaneControlPlane',
   {
     providers: Neon.providers(),
     state: Alchemy.localState(),

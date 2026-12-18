@@ -25,7 +25,7 @@ import {
   type UpstreamModelCallResult,
 } from '../ports/MeteringGatewayPort.ts'
 import { VerifierLedgerStore } from '../ports/VerifierLedgerStore.ts'
-import { makeInMemoryMeteringStateStore } from '../testing/InMemoryPhase2BStores.ts'
+import { makeInMemoryMeteringStateStore } from '../testing/InMemoryExecutionStores.ts'
 import { makeInMemoryVerifierLedgerStore } from '../testing/InMemoryVerifierLedgerStore.ts'
 import { initializeChangeRequestBudget } from './BudgetLedgerService.ts'
 import {

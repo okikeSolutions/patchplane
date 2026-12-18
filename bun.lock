@@ -106,6 +106,7 @@
       "version": "2.0.0-phase1",
       "dependencies": {
         "@distilled.cloud/core": "1.0.0-rc.24",
+        "@distilled.cloud/daytona": "1.0.0-rc.24",
         "@distilled.cloud/github": "1.0.0-rc.24",
         "@distilled.cloud/workos": "1.0.0-rc.24",
         "@effect/sql-pg": "4.2.1",
@@ -141,6 +142,8 @@
     "@distilled.cloud/aws4signer": ["@distilled.cloud/aws4signer@1.0.0-rc.23", "", { "dependencies": { "@distilled.cloud/core": "1.0.0-rc.23" }, "peerDependencies": { "effect": "~4.1.7" } }, "sha512-cwNd6dkUxHPK6pWPsJrlszzp+QZmXomNSH+HF03SKtkFuLjMYu92WV/X6uTlCyUkm7kbnDxRQ5sGpnQCm9SNwg=="],
 
     "@distilled.cloud/core": ["@distilled.cloud/core@1.0.0-rc.24", "", { "peerDependencies": { "effect": "~4.2.0" } }, "sha512-ysb3aRgsY6k3gcBghyg76njm/Qw6mzrwvbDfAfw6w0x56n5dw2sOxIuYHoNyIZGH2EsGrn/l8JaSKwhd5vozQg=="],
+
+    "@distilled.cloud/daytona": ["@distilled.cloud/daytona@1.0.0-rc.24", "", { "dependencies": { "@distilled.cloud/core": "1.0.0-rc.24" }, "peerDependencies": { "effect": "~4.2.0" } }, "sha512-8dHfoFlxYl3zQYWb+/XMZPa8blK0BrkODlNPJRUe0aHF1QOE/TnFOc7Ip0GH2OQBwMFh3RlrL8z1+3rkz4Oosw=="],
 
     "@distilled.cloud/github": ["@distilled.cloud/github@1.0.0-rc.24", "", { "dependencies": { "@distilled.cloud/core": "1.0.0-rc.24" }, "peerDependencies": { "effect": "~4.2.0" } }, "sha512-f9t1GF3rLFmmwVzAh2sNNxos5dCbmBdcUZGPrVNLc1sL+1teyVY4hfhPaasRPtOEhSaqfAISO2xGJdPPd8nuEg=="],
 

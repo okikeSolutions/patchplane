@@ -1,16 +1,16 @@
-export const PHASE1_MIGRATION_PATH =
-  'packages/plugins/src/postgres/migrations/0001_phase1_authority_and_rls.sql'
+export const AUTHORITY_MIGRATION_PATH =
+  'packages/plugins/src/postgres/migrations/0001_authority_and_rls.sql'
 
-export const PHASE2_MIGRATION_PATH =
-  'packages/plugins/src/postgres/migrations/0002_phase2_verifier_and_budget.sql'
+export const VERIFIER_LEDGER_MIGRATION_PATH =
+  'packages/plugins/src/postgres/migrations/0002_verifier_and_budget.sql'
 
-export const PHASE2B_MIGRATION_PATH =
-  'packages/plugins/src/postgres/migrations/0003_phase2b_sandboxes_metering_stage2.sql'
+export const EXECUTION_STORES_MIGRATION_PATH =
+  'packages/plugins/src/postgres/migrations/0003_sandboxes_metering_device_verification.sql'
 
 export const MIGRATION_PATHS: ReadonlyArray<string> = [
-  PHASE1_MIGRATION_PATH,
-  PHASE2_MIGRATION_PATH,
-  PHASE2B_MIGRATION_PATH,
+  AUTHORITY_MIGRATION_PATH,
+  VERIFIER_LEDGER_MIGRATION_PATH,
+  EXECUTION_STORES_MIGRATION_PATH,
 ]
 
 /**
@@ -45,6 +45,6 @@ export const TENANT_SCOPED_TABLES: ReadonlyArray<string> = [
   'sandbox_quarantine_records',
   'metering_virtual_keys',
   'mcp_stop_rate_limits',
-  'stage2_dispatch_records',
-  'stage2_redemption_nonces',
+  'device_verification_dispatches',
+  'device_redemption_nonces',
 ]

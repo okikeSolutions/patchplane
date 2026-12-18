@@ -163,11 +163,11 @@ export const isSafeInboxUrl = (rawUrl: string): boolean => {
 }
 
 /**
- * Pure `effect/ui/html` Phase-0 status view (zero React, zero Foldkit).
+ * Pure `effect/ui/html` status view (zero React, zero Foldkit).
  *
  * @stability experimental
  */
-export const renderPhase0InboxStatus = <Msg>(input: {
+export const renderInboxStatus = <Msg>(input: {
   readonly h: Html.H<Msg>
   readonly health: HealthCheckResponse
 }) =>

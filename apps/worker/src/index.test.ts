@@ -36,6 +36,7 @@ import {
 } from '@patchplane/observability/Redaction'
 import { GitHubForgeConfig } from '@patchplane/plugins/github/github-forge-plugin'
 import { PostgresSqlClientFromConfig } from '@patchplane/plugins/postgres/pg-client'
+import { DaytonaHttpCredentialsConfig } from '@patchplane/plugins/sandbox/daytona-raw-transport-http'
 import { DaytonaProviderConfig } from '@patchplane/plugins/sandbox/daytona-sandbox-provider'
 import { WorkosAuthConfig } from '@patchplane/plugins/workos/workos-auth-plugin'
 import { runEffectScenario } from '@patchplane/testing'
@@ -85,6 +86,8 @@ const makeValidControlPlaneEnv = (
   PATCHPLANE_MCP_STOP_WINDOW_MS: '60000',
   PATCHPLANE_DAYTONA_DELETION_READBACK_POLLS: '6',
   PATCHPLANE_DAYTONA_DELETION_POLL_INTERVAL_MS: '100',
+  DAYTONA_API_KEY: syntheticSecret('dtn_key'),
+  DAYTONA_API_URL: 'https://daytona.patchplane.test/api',
   WORKOS_CLIENT_ID: 'client_test_patchplane_01',
   WORKOS_AUTHORIZE_BASE_URL: 'https://auth.patchplane.dev',
   WORKOS_ALLOWED_REDIRECT_URIS:
@@ -177,6 +180,10 @@ describe('Worker effect/Config & Observability Wiring Scenarios', () => {
                 workos: Context.get(validServices, WorkosAuthConfig),
                 github: Context.get(validServices, GitHubForgeConfig),
                 daytona: Context.get(validServices, DaytonaProviderConfig),
+                daytonaCreds: Context.get(
+                  validServices,
+                  DaytonaHttpCredentialsConfig,
+                ),
                 analytics: Context.get(validServices, AnalyticsConfig),
                 oversizedPermExit,
                 oversizedTtlExit,
@@ -222,6 +229,10 @@ describe('Worker effect/Config & Observability Wiring Scenarios', () => {
               )
               expect(result.daytona.deletionReadbackPolls).toBe(6)
               expect(result.daytona.deletionPollIntervalMs).toBe(100)
+              expect(Redacted.isRedacted(result.daytonaCreds.apiKey)).toBe(true)
+              expect(result.daytonaCreds.apiBaseUrl).toBe(
+                'https://daytona.patchplane.test/api',
+              )
 
               expect(Redacted.isRedacted(result.analytics.ingestKey)).toBe(true)
               expect(result.analytics.enabled).toEqual(Option.some(true))

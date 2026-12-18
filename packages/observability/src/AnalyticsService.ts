@@ -151,7 +151,7 @@ export const defaultAnalyticsConfig = (
   enabled: Option.none(),
   policyDenied: false,
   environment: {},
-  serviceVersion: '2.0.0-phase2',
+  serviceVersion: '2.0.0',
   runtimeHost: 'cloudflare-workers',
   flushBatchSize: DEFAULT_FLUSH_BATCH_SIZE,
   maxBufferedEvents: DEFAULT_MAX_BUFFERED_EVENTS,
@@ -199,7 +199,7 @@ export const AnalyticsConfigFromConfig: Layer.Layer<
       Config.withDefault('patchplane-worker'),
     ),
     serviceVersion: Config.NonEmptyString('PATCHPLANE_SERVICE_VERSION').pipe(
-      Config.withDefault('2.0.0-phase2'),
+      Config.withDefault('2.0.0'),
     ),
     runtimeHost: AnalyticsRuntimeHostConfig,
     flushBatchSize: Config.schema(

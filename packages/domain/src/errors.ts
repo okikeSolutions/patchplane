@@ -244,7 +244,7 @@ export class MeteringGatewayError extends Schema.TaggedError<
   reason: MeteringErrorReason,
 }) {}
 
-export const Stage2ViolationReason = Schema.Literals([
+export const DeviceVerificationViolationReason = Schema.Literals([
   'pr_head_checkout_forbidden',
   'non_default_branch_dispatch_forbidden',
   'non_empty_workflow_permissions',
@@ -257,13 +257,14 @@ export const Stage2ViolationReason = Schema.Literals([
   'callback_provenance_mismatch',
   'callback_digest_mismatch',
 ])
-export type Stage2ViolationReason = typeof Stage2ViolationReason.Type
+export type DeviceVerificationViolationReason =
+  typeof DeviceVerificationViolationReason.Type
 
-export class Stage2SecurityError extends Schema.TaggedError<
-  Stage2SecurityError,
+export class DeviceVerificationSecurityError extends Schema.TaggedError<
+  DeviceVerificationSecurityError,
   { readonly brand: unique symbol }
->()('Stage2SecurityError', {
-  reason: Stage2ViolationReason,
+>()('DeviceVerificationSecurityError', {
+  reason: DeviceVerificationViolationReason,
   detail: Schema.optional(Schema.NonEmptyString),
 }) {}
 
@@ -280,7 +281,7 @@ export const WorkflowControlErrorTag = Schema.Literals([
   'oracle_integrity_violation',
   'sandbox_security_violation',
   'metering_failed',
-  'stage2_security_violation',
+  'device_verification_security_violation',
   'authorization_denied',
   'storage_persistence_failed',
   'infrastructure_retry_exhausted',

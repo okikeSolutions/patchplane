@@ -1,6 +1,6 @@
 {
   "name": "@patchplane/cli",
-  "version": "2.0.0-phase0",
+  "version": "2.0.0",
   "private": true,
   "bin": {
     "patchplane": "./src/bin.ts"

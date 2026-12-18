@@ -8,7 +8,7 @@ import type { InterfaceSurface } from '@patchplane/domain/ids'
 import { withObservedSpan } from '@patchplane/observability/Observability'
 
 export const CLI_SURFACE: InterfaceSurface = 'cli'
-export const CLI_VERSION = '2.0.0-phase0'
+export const CLI_VERSION = '2.0.0'
 
 const encodeHealthJson = Schema.encodeEffect(
   Schema.fromJsonString(HealthCheckResponse),

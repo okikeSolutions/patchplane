@@ -8,9 +8,18 @@ import {
   AuthorityPolicyConfigFromConfig,
   AuthorityServiceLive,
 } from '@patchplane/core/services/AuthorityService'
-import { MeteringGatewayPolicyConfigFromConfig } from '@patchplane/core/services/MeteringGatewayService'
-import { SandboxSecurityPolicyConfigFromConfig } from '@patchplane/core/services/SandboxSecurityService'
+import { DeviceVerificationServiceLive } from '@patchplane/core/services/DeviceVerificationService'
+import {
+  MeteringGatewayPolicyConfigFromConfig,
+  MeteringGatewayServiceLive,
+} from '@patchplane/core/services/MeteringGatewayService'
+import {
+  SandboxSecurityPolicyConfigFromConfig,
+  SandboxSecurityServiceLive,
+} from '@patchplane/core/services/SandboxSecurityService'
 import { WebAuthnStepUpServiceLive } from '@patchplane/core/services/WebAuthnStepUpService'
+import { CleanupSandboxWorkflowLayer } from '@patchplane/core/workflows/CleanupSandboxWorkflow'
+import { VerificationAttemptWorkflowLayer } from '@patchplane/core/workflows/VerificationAttemptWorkflow'
 import {
   AnalyticsConfigFromConfig,
   AnalyticsService,
@@ -23,8 +32,21 @@ import {
   GitHubForgeConfigFromConfig,
   GitHubForgePluginLive,
 } from '@patchplane/plugins/github/github-forge-plugin'
+import {
+  GitHubGraphQlRepoLocatorLive,
+  GitHubSourceFetchPluginLive,
+} from '@patchplane/plugins/github/github-source-fetch-plugin'
 import { AuthorityStorePgLive } from '@patchplane/plugins/postgres/authority-store-pg'
-import { DaytonaProviderConfigFromConfig } from '@patchplane/plugins/sandbox/daytona-sandbox-provider'
+import { ExecutionStoresPgLive } from '@patchplane/plugins/postgres/execution-stores-pg'
+import { VerifierLedgerStorePgLive } from '@patchplane/plugins/postgres/verifier-ledger-store-pg'
+import {
+  DaytonaHttpCredentialsFromConfig,
+  DaytonaRawTransportLive,
+} from '@patchplane/plugins/sandbox/daytona-raw-transport-http'
+import {
+  DaytonaProviderConfigFromConfig,
+  DaytonaSandboxProviderLive,
+} from '@patchplane/plugins/sandbox/daytona-sandbox-provider'
 import { SimpleWebAuthnVerifierLive } from '@patchplane/plugins/webauthn/simplewebauthn-verifier'
 import {
   WorkosAuthConfigFromConfig,
@@ -32,11 +54,11 @@ import {
   WorkosCredentialsFromConfig,
 } from '@patchplane/plugins/workos/workos-auth-plugin'
 
-export const WORKER_VERSION = '2.0.0-phase2'
+export const WORKER_VERSION = '2.0.0'
 
 /**
  * Composable control-plane `effect/Config` layer reading all Patchplane
- * service, plugin, and observability configuration from the active
+ * service, plugin, sandbox, and observability configuration from the active
  * `ConfigProvider` (fail-closed `ConfigError` on missing or out-of-range
  * settings; all secrets wrapped in `Redacted.Redacted`).
  *
@@ -50,6 +72,7 @@ export const ControlPlaneConfigLayer = Layer.mergeAll(
   WorkosCredentialsFromConfig,
   GitHubForgeConfigFromConfig,
   DaytonaProviderConfigFromConfig,
+  DaytonaHttpCredentialsFromConfig,
   AnalyticsConfigFromConfig,
 )
 
@@ -67,16 +90,6 @@ export const ControlPlaneEntitiesLayer = Layer.mergeAll(
   OrganizationInboxEntityLive,
 ).pipe(Layer.provide(AuthorityServiceLive), Layer.provide(AuthorityStorePgLive))
 
-/**
- * Complete edge-composed control-plane host layer binding the Effect Cluster
- * entities, the cryptographic `WebAuthnStepUpServiceLive` (wired to
- * `SimpleWebAuthnVerifierLive` + `AuthorityStorePgLive`), the concrete WorkOS
- * AuthKit and GitHub App webhook/permissions plugins, and the serverless
- * `ObservabilityRequestScopedLive` layer (`RedactedConsoleLoggerLive`,
- * `DefectReporterLive`, and `AnalyticsServiceRequestScopedLayer`).
- *
- * @stability unstable
- */
 const ControlPlaneDependencyPortsLayer = Layer.mergeAll(
   WebAuthnStepUpServiceLive.pipe(
     Layer.provide(SimpleWebAuthnVerifierLive),
@@ -86,7 +99,50 @@ const ControlPlaneDependencyPortsLayer = Layer.mergeAll(
   GitHubForgePluginLive,
 )
 
-/** @stability unstable */
+/**
+ * Live storage & provider plugins: PostgreSQL 17 verifier ledger +
+ * queue/metering/device execution stores (`FORCE RLS`), live GitHub
+ * tarball-by-SHA `SourceFetchPort`, and live Daytona HTTP `SandboxProviderPort`.
+ *
+ * @stability unstable
+ */
+export const ControlPlaneVerificationPluginsLayer = Layer.mergeAll(
+  VerifierLedgerStorePgLive,
+  ExecutionStoresPgLive,
+  GitHubSourceFetchPluginLive.pipe(Layer.provide(GitHubGraphQlRepoLocatorLive)),
+  DaytonaSandboxProviderLive.pipe(Layer.provide(DaytonaRawTransportLive)),
+)
+
+/**
+ * Composed verification services and durable workflows
+ * (`SandboxSecurityService`, `MeteringGatewayService`,
+ * `DeviceVerificationService`, `CleanupSandboxWorkflow`, and
+ * `VerificationAttemptWorkflow`) wired to live PostgreSQL 17, GitHub source
+ * fetch, and Daytona HTTP plugins.
+ *
+ * @stability unstable
+ */
+export const ControlPlaneVerificationWorkflowsLayer = Layer.mergeAll(
+  CleanupSandboxWorkflowLayer,
+  VerificationAttemptWorkflowLayer,
+).pipe(
+  Layer.provideMerge(
+    Layer.mergeAll(
+      SandboxSecurityServiceLive,
+      MeteringGatewayServiceLive,
+      DeviceVerificationServiceLive,
+    ),
+  ),
+  Layer.provideMerge(ControlPlaneVerificationPluginsLayer),
+)
+
+/**
+ * Complete edge-composed control-plane host layer binding the Effect Cluster
+ * entities, WebAuthn step-up, WorkOS AuthKit, GitHub App forge plugins, and
+ * serverless `ObservabilityRequestScopedLive`.
+ *
+ * @stability unstable
+ */
 export const ControlPlaneHostLayer = Layer.mergeAll(
   ControlPlaneEntitiesLayer.pipe(
     Layer.provideMerge(ControlPlaneDependencyPortsLayer),
@@ -95,16 +151,19 @@ export const ControlPlaneHostLayer = Layer.mergeAll(
 )
 
 /**
- * Production host layer wiring `ControlPlaneHostLayer` directly to
- * `ControlPlaneConfigLayer` so Cloudflare Workers (`ConfigProvider.fromEnvRecord(env)`)
- * and self-hosted runners load every policy, secret, and observability setting
- * through `effect/Config`.
+ * Production host layer wiring both `ControlPlaneHostLayer` and
+ * `ControlPlaneVerificationWorkflowsLayer` directly to
+ * `ControlPlaneConfigLayer` so Cloudflare Workers
+ * (`ConfigProvider.fromEnvRecord(env)`) and self-hosted runners load every
+ * policy, secret, plugin, workflow, and observability layer through
+ * `effect/Config`.
  *
  * @stability unstable
  */
-export const ControlPlaneHostFromConfigLayer = ControlPlaneHostLayer.pipe(
-  Layer.provide(ControlPlaneConfigLayer),
-)
+export const ControlPlaneHostFromConfigLayer = Layer.mergeAll(
+  ControlPlaneHostLayer,
+  ControlPlaneVerificationWorkflowsLayer,
+).pipe(Layer.provide(ControlPlaneConfigLayer))
 
 /**
  * Canonical host execution boundary for the control-plane Worker: builds a

@@ -59,7 +59,7 @@ import {
 import {
   makeInMemoryMeteringStateStore,
   makeInMemoryWorkflowQueueLedger,
-} from '../testing/InMemoryPhase2BStores.ts'
+} from '../testing/InMemoryExecutionStores.ts'
 import { makeInMemoryVerifierLedgerStore } from '../testing/InMemoryVerifierLedgerStore.ts'
 import {
   CleanupSandboxWorkflow,

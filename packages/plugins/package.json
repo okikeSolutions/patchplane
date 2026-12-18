@@ -1,6 +1,6 @@
 {
   "name": "@patchplane/plugins",
-  "version": "2.0.0-phase1",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -9,13 +9,17 @@
     "./postgres/pg-client": "./src/postgres/pg-client.ts",
     "./postgres/authority-store-pg": "./src/postgres/authority-store-pg.ts",
     "./postgres/verifier-ledger-store-pg": "./src/postgres/verifier-ledger-store-pg.ts",
+    "./postgres/execution-stores-pg": "./src/postgres/execution-stores-pg.ts",
     "./workos/workos-auth-plugin": "./src/workos/workos-auth-plugin.ts",
     "./github/github-forge-plugin": "./src/github/github-forge-plugin.ts",
+    "./github/github-source-fetch-plugin": "./src/github/github-source-fetch-plugin.ts",
     "./sandbox/daytona-sandbox-provider": "./src/sandbox/daytona-sandbox-provider.ts",
+    "./sandbox/daytona-raw-transport-http": "./src/sandbox/daytona-raw-transport-http.ts",
     "./webauthn/simplewebauthn-verifier": "./src/webauthn/simplewebauthn-verifier.ts"
   },
   "dependencies": {
     "@distilled.cloud/core": "1.0.0-rc.24",
+    "@distilled.cloud/daytona": "1.0.0-rc.24",
     "@distilled.cloud/github": "1.0.0-rc.24",
     "@distilled.cloud/workos": "1.0.0-rc.24",
     "@effect/sql-pg": "4.2.1",

@@ -174,7 +174,7 @@ const program = Effect.gen(function* () {
 
     const statePath = path.join(
       rootDir,
-      'apps/infra/.alchemy/state/PatchplanePhase1',
+      'apps/infra/.alchemy/state/PatchplaneControlPlane',
       STAGE,
       'authority-db.json',
     )

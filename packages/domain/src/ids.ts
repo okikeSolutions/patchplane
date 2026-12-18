@@ -110,10 +110,10 @@ export const VirtualKeyId = Schema.NonEmptyString.pipe(
 )
 export type VirtualKeyId = typeof VirtualKeyId.Type
 
-export const Stage2DispatchId = Schema.NonEmptyString.pipe(
-  Schema.brand('Stage2DispatchId'),
+export const DeviceDispatchId = Schema.NonEmptyString.pipe(
+  Schema.brand('DeviceDispatchId'),
 )
-export type Stage2DispatchId = typeof Stage2DispatchId.Type
+export type DeviceDispatchId = typeof DeviceDispatchId.Type
 
 export const RedemptionNonceId = Schema.NonEmptyString.pipe(
   Schema.brand('RedemptionNonceId'),
