@@ -37,7 +37,7 @@ import {
   GitHubSourceFetchPluginLive,
 } from '@patchplane/plugins/github/github-source-fetch-plugin'
 import { AuthorityStorePgLive } from '@patchplane/plugins/postgres/authority-store-pg'
-import { Phase2BStoresPgLive } from '@patchplane/plugins/postgres/phase2b-stores-pg'
+import { ExecutionStoresPgLive } from '@patchplane/plugins/postgres/execution-stores-pg'
 import { VerifierLedgerStorePgLive } from '@patchplane/plugins/postgres/verifier-ledger-store-pg'
 import {
   DaytonaHttpCredentialsFromConfig,
@@ -54,7 +54,7 @@ import {
   WorkosCredentialsFromConfig,
 } from '@patchplane/plugins/workos/workos-auth-plugin'
 
-export const WORKER_VERSION = '2.0.0-phase2'
+export const WORKER_VERSION = '2.0.0'
 
 /**
  * Composable control-plane `effect/Config` layer reading all Patchplane
@@ -100,15 +100,15 @@ const ControlPlaneDependencyPortsLayer = Layer.mergeAll(
 )
 
 /**
- * Live Phase 2 storage & provider plugins: PostgreSQL 17 verifier ledger +
- * queue/metering/device stores (`FORCE RLS`), live GitHub tarball-by-SHA
- * `SourceFetchPort`, and live Daytona HTTP `SandboxProviderPort`.
+ * Live storage & provider plugins: PostgreSQL 17 verifier ledger +
+ * queue/metering/device execution stores (`FORCE RLS`), live GitHub
+ * tarball-by-SHA `SourceFetchPort`, and live Daytona HTTP `SandboxProviderPort`.
  *
  * @stability unstable
  */
 export const ControlPlaneVerificationPluginsLayer = Layer.mergeAll(
   VerifierLedgerStorePgLive,
-  Phase2BStoresPgLive,
+  ExecutionStoresPgLive,
   GitHubSourceFetchPluginLive.pipe(Layer.provide(GitHubGraphQlRepoLocatorLive)),
   DaytonaSandboxProviderLive.pipe(Layer.provide(DaytonaRawTransportLive)),
 )

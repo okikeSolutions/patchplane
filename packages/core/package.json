@@ -1,6 +1,6 @@
 {
   "name": "@patchplane/core",
-  "version": "2.0.0-phase1",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -30,7 +30,7 @@
     "./entities/ChangeRequestEntityLive": "./src/entities/ChangeRequestEntityLive.ts",
     "./entities/OrganizationInboxEntityLive": "./src/entities/OrganizationInboxEntityLive.ts",
     "./testing/InMemoryAuthorityStore": "./src/testing/InMemoryAuthorityStore.ts",
-    "./testing/InMemoryPhase2BStores": "./src/testing/InMemoryPhase2BStores.ts",
+    "./testing/InMemoryExecutionStores": "./src/testing/InMemoryExecutionStores.ts",
     "./testing/InMemoryVerifierLedgerStore": "./src/testing/InMemoryVerifierLedgerStore.ts"
   },
   "dependencies": {

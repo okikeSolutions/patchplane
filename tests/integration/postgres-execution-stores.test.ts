@@ -42,13 +42,13 @@ import {
   SandboxId,
   VirtualKeyId,
 } from '../../packages/domain/src/ids.ts'
+import { ExecutionStoresPgLive } from '../../packages/plugins/src/postgres/execution-stores-pg.ts'
 import { makePostgresSqlClientLayer } from '../../packages/plugins/src/postgres/pg-client.ts'
-import { Phase2BStoresPgLive } from '../../packages/plugins/src/postgres/phase2b-stores-pg.ts'
 import { withTenantTransaction } from '../../packages/plugins/src/postgres/rls.ts'
 import {
-  PHASE1_MIGRATION_PATH,
-  PHASE2_MIGRATION_PATH,
-  PHASE2B_MIGRATION_PATH,
+  AUTHORITY_MIGRATION_PATH,
+  EXECUTION_STORES_MIGRATION_PATH,
+  VERIFIER_LEDGER_MIGRATION_PATH,
 } from '../../packages/plugins/src/postgres/schema-manifest.ts'
 
 const REPO_ROOT_URL = new URL('../..', import.meta.url)
@@ -63,22 +63,22 @@ const TestDatabaseSslConfig = Config.Boolean(
   'PATCHPLANE_TEST_DATABASE_SSL',
 ).pipe(Config.withDefault(false))
 
-interface Phase2BPgHandles {
+interface ExecutionStoresPgHandles {
   readonly sql: SqlClient.SqlClient
   readonly queueLedger: WorkflowQueueLedgerPortShape
   readonly meteringStore: MeteringStateStoreShape
   readonly deviceStore: DeviceVerificationStateStoreShape
 }
 
-class OptionalPhase2BPostgres extends Context.Service<
-  OptionalPhase2BPostgres,
-  Option.Option<Phase2BPgHandles>
+class OptionalExecutionStoresPostgres extends Context.Service<
+  OptionalExecutionStoresPostgres,
+  Option.Option<ExecutionStoresPgHandles>
 >()(
-  'patchplane-monorepo/tests/integration/postgres-phase2b-stores.test/OptionalPhase2BPostgres',
+  'patchplane-monorepo/tests/integration/postgres-execution-stores.test/OptionalExecutionStoresPostgres',
 ) {}
 
-const OptionalPhase2BPostgresLayer = Layer.effect(
-  OptionalPhase2BPostgres,
+const OptionalExecutionStoresPostgresLayer = Layer.effect(
+  OptionalExecutionStoresPostgres,
   Effect.gen(function* () {
     const maybeUrl = yield* TestDatabaseUrlConfig
     const maybeAdminUrl = yield* TestAdminDatabaseUrlConfig
@@ -117,36 +117,39 @@ const OptionalPhase2BPostgresLayer = Layer.effect(
           const status = yield* checkTables(undefined)
           if (!status.hasPhase1) {
             const ddl1 = yield* fs.readFileString(
-              path.join(path.resolve(rootPath), PHASE1_MIGRATION_PATH),
+              path.join(path.resolve(rootPath), AUTHORITY_MIGRATION_PATH),
             )
             yield* adminSql.unsafe(ddl1)
           }
           if (!status.hasPhase2) {
             const ddl2 = yield* fs.readFileString(
-              path.join(path.resolve(rootPath), PHASE2_MIGRATION_PATH),
+              path.join(path.resolve(rootPath), VERIFIER_LEDGER_MIGRATION_PATH),
             )
             yield* adminSql.unsafe(ddl2)
           }
           if (!status.hasPhase2b) {
             const ddl2b = yield* fs.readFileString(
-              path.join(path.resolve(rootPath), PHASE2B_MIGRATION_PATH),
+              path.join(
+                path.resolve(rootPath),
+                EXECUTION_STORES_MIGRATION_PATH,
+              ),
             )
             yield* adminSql.unsafe(ddl2b)
           }
 
-          const appPgLayer = Phase2BStoresPgLive.pipe(
+          const appPgLayer = ExecutionStoresPgLive.pipe(
             Layer.provideMerge(
               makePostgresSqlClientLayer({
                 url,
                 ssl,
                 maxConnections: 8,
-                applicationName: 'patchplane-phase2b-pg-test',
+                applicationName: 'patchplane-execution-stores-pg-test',
               }),
             ),
             Layer.provide(SecureRandom.layerWebCrypto),
           )
           const services = yield* Layer.build(appPgLayer)
-          return Option.some<Phase2BPgHandles>({
+          return Option.some<ExecutionStoresPgHandles>({
             sql: Context.get(services, SqlClient.SqlClient),
             queueLedger: Context.get(services, WorkflowQueueLedgerPort),
             meteringStore: Context.get(services, MeteringStateStore),
@@ -216,14 +219,14 @@ const seedTenantChangeRequest = (input: {
   })
 }
 
-layer(OptionalPhase2BPostgresLayer)(
-  'Phase 2C Real PostgreSQL 17 Phase-2B Stores & FORCE RLS Scenarios',
+layer(OptionalExecutionStoresPostgresLayer)(
+  'Real PostgreSQL 17 Execution Stores & FORCE RLS Scenarios',
   (it) => {
     it.effect(
       'Given real Postgres 17 with FORCE RLS, When WorkflowQueueLedgerPgLive records offers, dead-letters, escalations, and sandbox quarantines, Then lifecycle transitions persist and Tenant B cannot see Tenant A rows',
       () =>
         Effect.gen(function* () {
-          const maybePg = yield* OptionalPhase2BPostgres
+          const maybePg = yield* OptionalExecutionStoresPostgres
           if (Option.isNone(maybePg)) {
             return
           }
@@ -371,7 +374,7 @@ layer(OptionalPhase2BPostgresLayer)(
       'Given real Postgres 17 with FORCE RLS, When concurrent MCP Stop bursts and device-verification one-time nonce redemptions race, Then FOR UPDATE enforces exact quota caps and single-use atomic nonce consumption',
       () =>
         Effect.gen(function* () {
-          const maybePg = yield* OptionalPhase2BPostgres
+          const maybePg = yield* OptionalExecutionStoresPostgres
           if (Option.isNone(maybePg)) {
             return
           }

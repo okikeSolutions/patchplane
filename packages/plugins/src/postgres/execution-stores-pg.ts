@@ -1154,13 +1154,13 @@ export const DeviceVerificationStateStorePgLive: Layer.Layer<
 )
 
 /**
- * Composed Phase 2B PostgreSQL 17 state-store layer providing
+ * Composed PostgreSQL 17 execution-plane state-store layer providing
  * `WorkflowQueueLedgerPort`, `MeteringStateStore`, and
  * `DeviceVerificationStateStore`.
  *
  * @stability unstable
  */
-export const Phase2BStoresPgLive = Layer.mergeAll(
+export const ExecutionStoresPgLive = Layer.mergeAll(
   WorkflowQueueLedgerPgLive,
   MeteringStateStorePgLive,
   DeviceVerificationStateStorePgLive,

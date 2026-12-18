@@ -15,7 +15,7 @@ import {
   DeviceRunnerPort,
   DeviceVerificationStateStore,
 } from '../ports/DeviceRunnerPort.ts'
-import { makeInMemoryDeviceVerificationStateStore } from '../testing/InMemoryPhase2BStores.ts'
+import { makeInMemoryDeviceVerificationStateStore } from '../testing/InMemoryExecutionStores.ts'
 import {
   DeviceVerificationService,
   DeviceVerificationServiceLive,

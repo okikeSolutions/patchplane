@@ -17,7 +17,7 @@ import {
   type SandboxProviderPortShape,
 } from '../ports/SandboxProviderPort.ts'
 import { WorkflowQueueLedgerPort } from '../ports/WorkflowQueueLedgerPort.ts'
-import { makeInMemoryWorkflowQueueLedger } from '../testing/InMemoryPhase2BStores.ts'
+import { makeInMemoryWorkflowQueueLedger } from '../testing/InMemoryExecutionStores.ts'
 import {
   SandboxSecurityPolicyConfig,
   SandboxSecurityService,

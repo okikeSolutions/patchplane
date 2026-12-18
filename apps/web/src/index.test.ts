@@ -7,7 +7,7 @@ import { runEffectScenario } from '@patchplane/testing'
 import {
   isSafeInboxUrl,
   makeInboxSecurityHeaders,
-  renderPhase0InboxStatus,
+  renderInboxStatus,
   sanitizeHostileText,
 } from './index.ts'
 
@@ -112,12 +112,12 @@ describe('Phase 0 Pure effect/ui Web Decision Inbox Properties & Scenarios (zero
                 init: () => 'ok',
                 update: ($) => $.model,
                 view: (h) =>
-                  renderPhase0InboxStatus({
+                  renderInboxStatus({
                     h,
                     health: {
                       status: 'ok',
                       service: '@patchplane/web',
-                      version: '2.0.0-phase1',
+                      version: '2.0.0',
                     },
                   }),
               })

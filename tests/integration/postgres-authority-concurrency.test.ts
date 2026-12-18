@@ -44,7 +44,7 @@ import {
 import { AuthorityStorePgLive } from '../../packages/plugins/src/postgres/authority-store-pg.ts'
 import { makePostgresSqlClientLayer } from '../../packages/plugins/src/postgres/pg-client.ts'
 import { withTenantTransaction } from '../../packages/plugins/src/postgres/rls.ts'
-import { PHASE1_MIGRATION_PATH } from '../../packages/plugins/src/postgres/schema-manifest.ts'
+import { AUTHORITY_MIGRATION_PATH } from '../../packages/plugins/src/postgres/schema-manifest.ts'
 
 const REPO_ROOT_URL = new URL('../..', import.meta.url)
 
@@ -95,7 +95,7 @@ const OptionalTestPostgresLayer = Layer.effect(
           const path = yield* Path.Path
           const rootPath = yield* path.fromFileUrl(REPO_ROOT_URL)
           const ddl = yield* fs.readFileString(
-            path.join(path.resolve(rootPath), PHASE1_MIGRATION_PATH),
+            path.join(path.resolve(rootPath), AUTHORITY_MIGRATION_PATH),
           )
           const adminUrl = Option.getOrElse(maybeAdminUrl, () => url)
           const adminServices = yield* Layer.build(
