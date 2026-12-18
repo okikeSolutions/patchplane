@@ -238,60 +238,45 @@ export const makeInMemoryVerifierLedgerStore: Effect.Effect<{
             ]
           }
 
-          if (budget.installationId !== input.installationId) {
+          const crDenial = Match.value({
+            installMismatch: budget.installationId !== input.installationId,
+            unapprovedFork:
+              budget.prTrustOrigin === 'external_fork' &&
+              budget.requireApprovalForForkPr &&
+              !budget.forkExecutionApproved,
+            unapprovedFirstTime:
+              budget.prTrustOrigin === 'first_time_contributor' &&
+              budget.requireApprovalForFirstTimeContributor &&
+              !budget.forkExecutionApproved,
+            exceedsCrCap:
+              input.worstCaseMicroCents >
+              budget.capMicroCents -
+                budget.spentMicroCents -
+                budget.reservedMicroCents,
+          }).pipe(
+            Match.when(
+              { installMismatch: true },
+              () => 'installation_mismatch' as const,
+            ),
+            Match.when(
+              { unapprovedFork: true },
+              () => 'fork_pr_unapproved' as const,
+            ),
+            Match.when(
+              { unapprovedFirstTime: true },
+              () => 'first_time_contributor_unapproved' as const,
+            ),
+            Match.when(
+              { exceedsCrCap: true },
+              () => 'change_request_cap_exceeded' as const,
+            ),
+            Match.orElse(() => undefined),
+          )
+          if (crDenial !== undefined) {
             return [
               Result.fail(
                 BudgetDeniedError.make({
-                  reason: 'installation_mismatch',
-                  changeRequestKey: input.changeRequestKey,
-                }),
-              ),
-              state,
-            ]
-          }
-
-          if (
-            budget.prTrustOrigin === 'external_fork' &&
-            budget.requireApprovalForForkPr &&
-            !budget.forkExecutionApproved
-          ) {
-            return [
-              Result.fail(
-                BudgetDeniedError.make({
-                  reason: 'fork_pr_unapproved',
-                  changeRequestKey: input.changeRequestKey,
-                }),
-              ),
-              state,
-            ]
-          }
-
-          if (
-            budget.prTrustOrigin === 'first_time_contributor' &&
-            budget.requireApprovalForFirstTimeContributor &&
-            !budget.forkExecutionApproved
-          ) {
-            return [
-              Result.fail(
-                BudgetDeniedError.make({
-                  reason: 'first_time_contributor_unapproved',
-                  changeRequestKey: input.changeRequestKey,
-                }),
-              ),
-              state,
-            ]
-          }
-
-          if (
-            input.worstCaseMicroCents >
-            budget.capMicroCents -
-              budget.spentMicroCents -
-              budget.reservedMicroCents
-          ) {
-            return [
-              Result.fail(
-                BudgetDeniedError.make({
-                  reason: 'change_request_cap_exceeded',
+                  reason: crDenial,
                   changeRequestKey: input.changeRequestKey,
                 }),
               ),

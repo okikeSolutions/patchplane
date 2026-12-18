@@ -1,6 +1,7 @@
 import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import * as Fn from 'effect/Function'
+import * as Match from 'effect/Match'
 import * as Predicate from 'effect/Predicate'
 import * as Rec from 'effect/Record'
 import * as Redacted from 'effect/Redacted'
@@ -114,34 +115,36 @@ export const sanitizeTelemetryString = (value: string): string => {
   return value
 }
 
-const sanitizeValueAtDepth = (value: unknown, depth: number): unknown => {
-  if (Redacted.isRedacted(value)) {
-    return REDACTED_PLACEHOLDER
-  }
-  if (
-    value === null ||
-    value === undefined ||
-    typeof value === 'boolean' ||
-    typeof value === 'number'
-  ) {
-    return value
-  }
-  if (typeof value === 'string') {
-    return sanitizeTelemetryString(value)
-  }
-  if (depth >= MAX_DEPTH) {
-    return '[MAX_DEPTH]'
-  }
-  if (Arr.isArray(value)) {
-    return Arr.map(value.slice(0, 50), (item) =>
-      sanitizeValueAtDepth(item, depth + 1),
-    )
-  }
-  if (Predicate.isReadonlyObject(value)) {
-    return sanitizeRecordAtDepth(value, depth + 1)
-  }
-  return '[UNSUPPORTED]'
-}
+const isPassthroughPrimitive = (
+  value: unknown,
+): value is null | undefined | boolean | number =>
+  value === null ||
+  value === undefined ||
+  typeof value === 'boolean' ||
+  typeof value === 'number'
+
+const isUnknownArray = (value: unknown): value is ReadonlyArray<unknown> =>
+  Arr.isArray(value)
+
+const sanitizeValueAtDepth = (value: unknown, depth: number): unknown =>
+  Match.value(value).pipe(
+    Match.when(Redacted.isRedacted, () => REDACTED_PLACEHOLDER),
+    Match.when(isPassthroughPrimitive, (v) => v),
+    Match.when(Predicate.isString, sanitizeTelemetryString),
+    Match.when(
+      () => depth >= MAX_DEPTH,
+      () => '[MAX_DEPTH]',
+    ),
+    Match.when(isUnknownArray, (items) =>
+      Arr.map(items.slice(0, 50), (item) =>
+        sanitizeValueAtDepth(item, depth + 1),
+      ),
+    ),
+    Match.when(Predicate.isReadonlyObject, (record) =>
+      sanitizeRecordAtDepth(record, depth + 1),
+    ),
+    Match.orElse(() => '[UNSUPPORTED]'),
+  )
 
 const sanitizeRecordAtDepth = (
   record: Readonly<Record<string, unknown>>,

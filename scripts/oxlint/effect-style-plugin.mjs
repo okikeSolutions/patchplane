@@ -2,8 +2,9 @@
  * Custom Oxlint JS plugin ported from `repos/arbeo` enforcing Effect Match branching style:
  * - `patchplane-effect/no-ternary`: Bans all ternary and nested ternary expressions in favor of
  *   `Match.value(...)` from `effect/Match`, `Boolean.match(...)`, `Option.match(...)`, or explicit `if / else`.
- * - `patchplane-effect/prefer-match`: Bans `switch` statements, multi-branch `if / else if` chains (3+ branches),
- *   and consecutive literal-equality `if (...) return` chains on the same subject, guiding code toward `effect/Match`.
+ * - `patchplane-effect/prefer-match`: Bans `switch` statements, any `if / else if` chains,
+ *   consecutive literal-equality `if (...) return` chains on the same subject (2+),
+ *   and consecutive early-return `if (...) return` guard chains (3+), guiding code toward `effect/Match`.
  */
 
 function unwrapExpr(node) {
@@ -184,7 +185,7 @@ const plugin = {
         type: 'suggestion',
         docs: {
           description:
-            'Prefer `Match.value(...)` from `effect/Match` over `switch`, 3+ branch `if / else if` chains, and consecutive literal-equality `if (...) return` dispatch chains.',
+            'Prefer `Match.value(...)` from `effect/Match` over `switch`, `if / else if` chains, consecutive literal-equality `if (...) return` chains (2+), and consecutive early-return `if (...) return` guard chains (3+).',
         },
         schema: [],
       },
@@ -194,8 +195,10 @@ const plugin = {
           let runSubject = null
           let runStartNode = null
           let runLength = 0
+          let guardStartNode = null
+          let guardLength = 0
 
-          const flushRun = () => {
+          const flushLiteralRun = () => {
             if (runLength >= 2 && runStartNode !== null) {
               context.report({
                 node: runStartNode,
@@ -207,28 +210,50 @@ const plugin = {
             runLength = 0
           }
 
+          const flushGuardRun = () => {
+            if (guardLength >= 3 && guardStartNode !== null) {
+              context.report({
+                node: guardStartNode,
+                message:
+                  'Replace consecutive early-return `if (...) return` guard chains (3+) with `Match.value(...)` from `effect/Match`.',
+              })
+            }
+            guardStartNode = null
+            guardLength = 0
+          }
+
           for (const stmt of statements) {
             if (
               stmt.type === 'IfStatement' &&
               stmt.alternate === null &&
               isSingleReturnBranch(stmt.consequent)
             ) {
+              if (guardStartNode === null) {
+                guardStartNode = stmt
+                guardLength = 1
+              } else {
+                guardLength += 1
+              }
               const subject = extractLiteralDispatchSubject(stmt.test)
               if (subject !== null) {
                 if (subject === runSubject) {
                   runLength += 1
                 } else {
-                  flushRun()
+                  flushLiteralRun()
                   runSubject = subject
                   runStartNode = stmt
                   runLength = 1
                 }
-                continue
+              } else {
+                flushLiteralRun()
               }
+              continue
             }
-            flushRun()
+            flushLiteralRun()
+            flushGuardRun()
           }
-          flushRun()
+          flushLiteralRun()
+          flushGuardRun()
         }
 
         return {
@@ -252,11 +277,11 @@ const plugin = {
               return
             }
             const branchCount = countIfChainBranches(node)
-            if (branchCount >= 3) {
+            if (branchCount >= 2) {
               context.report({
                 node,
                 message:
-                  'Prefer `Match.value(...)` from `effect/Match` instead of a multi-branch `if / else if` chain.',
+                  'Prefer `Match.value(...)` from `effect/Match` instead of an `if / else if` chain.',
               })
             }
           },

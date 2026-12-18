@@ -521,23 +521,34 @@ export const judgeExecutionFromSupervisor = (
       (check) => (check.flakyFailures ?? 0) > 0,
     )
 
-    let regressionClassification: RegressionClassification | undefined
-    if (trimmedInfeasible !== undefined) {
-      regressionClassification = 'infeasible'
-    } else if (regressionChecks.length > 0) {
-      const allFailedOnBaseAndPassedCleanly = Arr.every(
+    const allFailedOnBaseAndPassedCleanly =
+      regressionChecks.length > 0 &&
+      Arr.every(
         regressionChecks,
         (check) =>
           check.baseOutcome === 'fail' &&
           check.observedOutcome === 'pass' &&
           (check.flakyFailures ?? 0) === 0,
       )
-      if (anyRegressionPassedOnBase) {
-        regressionClassification = 'not_reproducible_on_base'
-      } else if (allFailedOnBaseAndPassedCleanly && !hasErroredCanary) {
-        regressionClassification = 'demonstrated'
-      }
-    }
+
+    const regressionClassification: RegressionClassification | undefined =
+      Match.value({
+        infeasible: trimmedInfeasible !== undefined,
+        hasRegression: regressionChecks.length > 0,
+        passedOnBase: anyRegressionPassedOnBase,
+        demonstrated: allFailedOnBaseAndPassedCleanly && !hasErroredCanary,
+      }).pipe(
+        Match.when({ infeasible: true }, () => 'infeasible' as const),
+        Match.when(
+          { hasRegression: true, passedOnBase: true },
+          () => 'not_reproducible_on_base' as const,
+        ),
+        Match.when(
+          { hasRegression: true, demonstrated: true },
+          () => 'demonstrated' as const,
+        ),
+        Match.orElse(() => undefined),
+      )
 
     const anyCheckFailedOrErrored = Arr.some(
       input.checkResults,
@@ -621,21 +632,29 @@ export const recordDerivedCheckChallenge = (
 > =>
   Effect.gen(function* () {
     const trimmedReason = Str.trim(input.reason)
-    if (trimmedReason.length === 0) {
+    const validationFailure = Match.value({
+      emptyReason: trimmedReason.length === 0,
+      sameDigest: input.priorCheckSetDigest === input.regeneratedCheckSetDigest,
+      regressionNotFailingOnBase:
+        input.isRegressionCheck && input.regeneratedBaseOutcome !== 'fail',
+    }).pipe(
+      Match.when(
+        { emptyReason: true },
+        () => 'empty_challenge_reason' as const,
+      ),
+      Match.when(
+        { sameDigest: true },
+        () => 'identical_check_set_digest' as const,
+      ),
+      Match.when(
+        { regressionNotFailingOnBase: true },
+        () => 'regression_check_passes_on_base' as const,
+      ),
+      Match.orElse(() => undefined),
+    )
+    if (validationFailure !== undefined) {
       return yield* ChallengeValidationError.make({
-        reason: 'empty_challenge_reason',
-      })
-    }
-
-    if (input.priorCheckSetDigest === input.regeneratedCheckSetDigest) {
-      return yield* ChallengeValidationError.make({
-        reason: 'identical_check_set_digest',
-      })
-    }
-
-    if (input.isRegressionCheck && input.regeneratedBaseOutcome !== 'fail') {
-      return yield* ChallengeValidationError.make({
-        reason: 'regression_check_passes_on_base',
+        reason: validationFailure,
       })
     }
 

@@ -1075,29 +1075,34 @@ export const VerifierLedgerStorePgLive = Layer.effect(
               })
             }
             const budget = locked.value
-            if (budget.installation_id !== input.installationId) {
+            const gateDenial = Match.value({
+              installMismatch: budget.installation_id !== input.installationId,
+              unapprovedFork:
+                budget.pr_trust_origin === 'external_fork' &&
+                budget.require_approval_for_fork_pr &&
+                !budget.fork_execution_approved,
+              unapprovedFirstTime:
+                budget.pr_trust_origin === 'first_time_contributor' &&
+                budget.require_approval_for_first_time_contributor &&
+                !budget.fork_execution_approved,
+            }).pipe(
+              Match.when(
+                { installMismatch: true },
+                () => 'installation_mismatch' as const,
+              ),
+              Match.when(
+                { unapprovedFork: true },
+                () => 'fork_pr_unapproved' as const,
+              ),
+              Match.when(
+                { unapprovedFirstTime: true },
+                () => 'first_time_contributor_unapproved' as const,
+              ),
+              Match.orElse(() => undefined),
+            )
+            if (gateDenial !== undefined) {
               return yield* BudgetDeniedError.make({
-                reason: 'installation_mismatch',
-                changeRequestKey: input.changeRequestKey,
-              })
-            }
-            if (
-              budget.pr_trust_origin === 'external_fork' &&
-              budget.require_approval_for_fork_pr &&
-              !budget.fork_execution_approved
-            ) {
-              return yield* BudgetDeniedError.make({
-                reason: 'fork_pr_unapproved',
-                changeRequestKey: input.changeRequestKey,
-              })
-            }
-            if (
-              budget.pr_trust_origin === 'first_time_contributor' &&
-              budget.require_approval_for_first_time_contributor &&
-              !budget.fork_execution_approved
-            ) {
-              return yield* BudgetDeniedError.make({
-                reason: 'first_time_contributor_unapproved',
+                reason: gateDenial,
                 changeRequestKey: input.changeRequestKey,
               })
             }

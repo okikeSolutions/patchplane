@@ -186,99 +186,102 @@ describe('WorkosAuthPluginLive Properties & Scenarios (@distilled.cloud/workos)'
               const urls: Array<string> = []
               const layer = makePluginLayer((url) => {
                 urls.push(url.toString())
-                if (Str.endsWith('/organization_memberships')(url.pathname)) {
-                  const org = url.searchParams.get('organization_id')
-                  const user = url.searchParams.get('user_id')
-                  if (org === 'org_alpha' && user === 'usr_maintainer') {
-                    return {
-                      status: 200,
-                      body: {
-                        data: [
-                          {
-                            object: 'organization_membership',
-                            id: 'om_1',
-                            user_id: 'usr_maintainer',
-                            organization_id: 'org_alpha',
-                            status: 'active',
-                            created_at: '2026-01-01T00:00:00.000Z',
-                            updated_at: '2026-01-01T00:00:00.000Z',
-                            role: { slug: 'admin' },
-                          },
-                        ],
-                        list_metadata: { before: null, after: null },
-                      },
+                return Match.value(url.pathname).pipe(
+                  Match.when(Str.endsWith('/organization_memberships'), () => {
+                    const org = url.searchParams.get('organization_id')
+                    const user = url.searchParams.get('user_id')
+                    if (org === 'org_alpha' && user === 'usr_maintainer') {
+                      return {
+                        status: 200,
+                        body: {
+                          data: [
+                            {
+                              object: 'organization_membership',
+                              id: 'om_1',
+                              user_id: 'usr_maintainer',
+                              organization_id: 'org_alpha',
+                              status: 'active',
+                              created_at: '2026-01-01T00:00:00.000Z',
+                              updated_at: '2026-01-01T00:00:00.000Z',
+                              role: { slug: 'admin' },
+                            },
+                          ],
+                          list_metadata: { before: null, after: null },
+                        },
+                      }
                     }
-                  }
-                  return Match.value(org).pipe(
-                    Match.when('org_mismatched', () => ({
+                    return Match.value(org).pipe(
+                      Match.when('org_mismatched', () => ({
+                        status: 200,
+                        body: {
+                          data: [
+                            {
+                              object: 'organization_membership',
+                              id: 'om_wrong',
+                              user_id: 'usr_maintainer',
+                              organization_id: 'org_other',
+                              status: 'active',
+                              created_at: '2026-01-01T00:00:00.000Z',
+                              updated_at: '2026-01-01T00:00:00.000Z',
+                              role: { slug: 'admin' },
+                            },
+                          ],
+                          list_metadata: { before: null, after: null },
+                        },
+                      })),
+                      Match.when('org_boom', () => ({
+                        status: 403,
+                        body: { message: 'forbidden_upstream' },
+                      })),
+                      Match.orElse(() => ({
+                        status: 200,
+                        body: {
+                          data: [],
+                          list_metadata: { before: null, after: null },
+                        },
+                      })),
+                    )
+                  }),
+                  Match.when(
+                    Str.endsWith('/usr_maintainer/identities'),
+                    () => ({
                       status: 200,
-                      body: {
-                        data: [
-                          {
-                            object: 'organization_membership',
-                            id: 'om_wrong',
-                            user_id: 'usr_maintainer',
-                            organization_id: 'org_other',
-                            status: 'active',
-                            created_at: '2026-01-01T00:00:00.000Z',
-                            updated_at: '2026-01-01T00:00:00.000Z',
-                            role: { slug: 'admin' },
-                          },
-                        ],
-                        list_metadata: { before: null, after: null },
-                      },
-                    })),
-                    Match.when('org_boom', () => ({
-                      status: 403,
-                      body: { message: 'forbidden_upstream' },
-                    })),
-                    Match.orElse(() => ({
+                      body: [
+                        {
+                          idp_id: '424242',
+                          type: 'OAuth',
+                          provider: 'GithubOAuth',
+                        },
+                      ],
+                    }),
+                  ),
+                  Match.when(
+                    Str.endsWith('/usr_scientific/identities'),
+                    () => ({
                       status: 200,
-                      body: {
-                        data: [],
-                        list_metadata: { before: null, after: null },
-                      },
-                    })),
-                  )
-                }
-                if (Str.endsWith('/usr_maintainer/identities')(url.pathname)) {
-                  return {
-                    status: 200,
-                    body: [
-                      {
-                        idp_id: '424242',
-                        type: 'OAuth',
-                        provider: 'GithubOAuth',
-                      },
-                    ],
-                  }
-                }
-                if (Str.endsWith('/usr_scientific/identities')(url.pathname)) {
-                  return {
-                    status: 200,
-                    body: [
-                      {
-                        idp_id: '1e5',
-                        type: 'OAuth',
-                        provider: 'GithubOAuth',
-                      },
-                    ],
-                  }
-                }
-                if (Str.endsWith('/usr_unsafe_int/identities')(url.pathname)) {
-                  return {
-                    status: 200,
-                    body: [
-                      {
-                        idp_id: '9007199254740993',
-                        type: 'OAuth',
-                        provider: 'GithubOAuth',
-                      },
-                    ],
-                  }
-                }
-                if (Str.endsWith('/usr_no_github/identities')(url.pathname)) {
-                  return {
+                      body: [
+                        {
+                          idp_id: '1e5',
+                          type: 'OAuth',
+                          provider: 'GithubOAuth',
+                        },
+                      ],
+                    }),
+                  ),
+                  Match.when(
+                    Str.endsWith('/usr_unsafe_int/identities'),
+                    () => ({
+                      status: 200,
+                      body: [
+                        {
+                          idp_id: '9007199254740993',
+                          type: 'OAuth',
+                          provider: 'GithubOAuth',
+                        },
+                      ],
+                    }),
+                  ),
+                  Match.when(Str.endsWith('/usr_no_github/identities'), () => ({
                     status: 200,
                     body: [
                       {
@@ -287,9 +290,12 @@ describe('WorkosAuthPluginLive Properties & Scenarios (@distilled.cloud/workos)'
                         provider: 'GoogleOAuth',
                       },
                     ],
-                  }
-                }
-                return { status: 404, body: { message: 'not_found' } }
+                  })),
+                  Match.orElse(() => ({
+                    status: 404,
+                    body: { message: 'not_found' },
+                  })),
+                )
               })
               return { urls, layer }
             }),

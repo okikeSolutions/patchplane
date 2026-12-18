@@ -66,21 +66,24 @@ export const validateSafeRelativePath = (
       })
     }
     const normalized = normalizeSlashPath(rawPath)
-    if (isAbsoluteOrDrivePath(normalized)) {
+    const pathViolation = Match.value(normalized).pipe(
+      Match.when(
+        isAbsoluteOrDrivePath,
+        () => 'absolute_path_forbidden' as const,
+      ),
+      Match.when(
+        containsTraversalSegment,
+        () => 'path_traversal_forbidden' as const,
+      ),
+      Match.when(
+        containsGitDirectorySegment,
+        () => 'git_directory_forbidden' as const,
+      ),
+      Match.orElse(() => undefined),
+    )
+    if (pathViolation !== undefined) {
       return yield* ArchiveSecurityViolationError.make({
-        reason: 'absolute_path_forbidden',
-        entryPath: rawPath,
-      })
-    }
-    if (containsTraversalSegment(normalized)) {
-      return yield* ArchiveSecurityViolationError.make({
-        reason: 'path_traversal_forbidden',
-        entryPath: rawPath,
-      })
-    }
-    if (containsGitDirectorySegment(normalized)) {
-      return yield* ArchiveSecurityViolationError.make({
-        reason: 'git_directory_forbidden',
+        reason: pathViolation,
         entryPath: rawPath,
       })
     }
@@ -247,32 +250,44 @@ export const resolveTrustedExtensionPin = (
       }),
     )
 
-    if (!Str.startsWith('.patchplane/')(normalizedPath)) {
-      return yield* ExtensionResolutionError.make({
-        reason: 'invalid_extension_path',
-        extensionPath: input.extensionPath,
-      })
-    }
-
-    if (
-      input.prHeadModifiedExtension &&
-      !input.prHeadModificationApprovedViaWebAuthn
-    ) {
-      return yield* ExtensionResolutionError.make({
-        reason: 'pr_head_extension_forbidden',
-        extensionPath: normalizedPath,
-      })
-    }
-
-    if (
-      input.prHeadModifiedExtension &&
-      input.prHeadModificationApprovedViaWebAuthn &&
-      input.approvedExtensionManifest === undefined
-    ) {
-      return yield* ExtensionResolutionError.make({
-        reason: 'missing_approved_extension_manifest',
-        extensionPath: normalizedPath,
-      })
+    const preconditionFailure = Match.value({
+      startsWithPatchplane: Str.startsWith('.patchplane/')(normalizedPath),
+      prHeadModified: input.prHeadModifiedExtension,
+      approvedViaWebAuthn: input.prHeadModificationApprovedViaWebAuthn,
+      hasApprovedManifest: input.approvedExtensionManifest !== undefined,
+    }).pipe(
+      Match.when(
+        { startsWithPatchplane: false },
+        () =>
+          ({
+            reason: 'invalid_extension_path' as const,
+            extensionPath: input.extensionPath,
+          }) as const,
+      ),
+      Match.when(
+        { prHeadModified: true, approvedViaWebAuthn: false },
+        () =>
+          ({
+            reason: 'pr_head_extension_forbidden' as const,
+            extensionPath: normalizedPath,
+          }) as const,
+      ),
+      Match.when(
+        {
+          prHeadModified: true,
+          approvedViaWebAuthn: true,
+          hasApprovedManifest: false,
+        },
+        () =>
+          ({
+            reason: 'missing_approved_extension_manifest' as const,
+            extensionPath: normalizedPath,
+          }) as const,
+      ),
+      Match.orElse(() => undefined),
+    )
+    if (preconditionFailure !== undefined) {
+      return yield* ExtensionResolutionError.make(preconditionFailure)
     }
 
     const approved = yield* Match.value(input.approvedExtensionManifest).pipe(

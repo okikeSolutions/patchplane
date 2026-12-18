@@ -366,38 +366,38 @@ export const GitHubForgePluginBaseLayer = Layer.effect(
             })
           }
           const payload = decodedOpt.value
-          if (payload.action !== 'created') {
+          const webhookRejection = Match.value({
+            unsupportedAction: payload.action !== 'created',
+            notPr:
+              payload.issue.pull_request === undefined ||
+              payload.issue.pull_request === null,
+            nonHuman:
+              payload.sender.type !== 'User' ||
+              payload.comment.user.type !== 'User',
+            senderMismatch: payload.sender.id !== payload.comment.user.id,
+            viaApp:
+              payload.comment.performed_via_github_app !== undefined &&
+              payload.comment.performed_via_github_app !== null,
+          }).pipe(
+            Match.when(
+              { unsupportedAction: true },
+              () => 'unsupported_action' as const,
+            ),
+            Match.when({ notPr: true }, () => 'not_a_pull_request' as const),
+            Match.when({ nonHuman: true }, () => 'non_human_sender' as const),
+            Match.when(
+              { senderMismatch: true },
+              () => 'sender_comment_mismatch' as const,
+            ),
+            Match.when(
+              { viaApp: true },
+              () => 'performed_via_github_app' as const,
+            ),
+            Match.orElse(() => undefined),
+          )
+          if (webhookRejection !== undefined) {
             return yield* ForgeWebhookError.make({
-              reason: 'unsupported_action',
-            })
-          }
-          if (
-            payload.issue.pull_request === undefined ||
-            payload.issue.pull_request === null
-          ) {
-            return yield* ForgeWebhookError.make({
-              reason: 'not_a_pull_request',
-            })
-          }
-          if (
-            payload.sender.type !== 'User' ||
-            payload.comment.user.type !== 'User'
-          ) {
-            return yield* ForgeWebhookError.make({
-              reason: 'non_human_sender',
-            })
-          }
-          if (payload.sender.id !== payload.comment.user.id) {
-            return yield* ForgeWebhookError.make({
-              reason: 'sender_comment_mismatch',
-            })
-          }
-          if (
-            payload.comment.performed_via_github_app !== undefined &&
-            payload.comment.performed_via_github_app !== null
-          ) {
-            return yield* ForgeWebhookError.make({
-              reason: 'performed_via_github_app',
+              reason: webhookRejection,
             })
           }
           const verified: VerifiedIssueCommentEvent = {

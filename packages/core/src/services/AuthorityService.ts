@@ -206,24 +206,27 @@ export const AuthorityServiceLive = Layer.effect(
         userId: input.userId,
       })
       const nowMs = yield* Clock.currentTimeMillis
-      if (nowMs - livePerm.verifiedAtMs > policy.livePermissionMaxAgeMs) {
+      const permDenial = Match.value({
+        stale: nowMs - livePerm.verifiedAtMs > policy.livePermissionMaxAgeMs,
+        missingWrite:
+          input.requireWrite &&
+          !hasWriteOrHigherRepoPermission(livePerm.permission),
+        missingRead: !input.requireWrite && livePerm.permission === 'none',
+      }).pipe(
+        Match.when({ stale: true }, () => 'stale_github_permission' as const),
+        Match.when(
+          { missingWrite: true },
+          () => 'missing_repo_authority' as const,
+        ),
+        Match.when(
+          { missingRead: true },
+          () => 'missing_repo_authority' as const,
+        ),
+        Match.orElse(() => undefined),
+      )
+      if (permDenial !== undefined) {
         return yield* deny({
-          reason: 'stale_github_permission',
-          surface: input.surface,
-        })
-      }
-      if (
-        input.requireWrite &&
-        !hasWriteOrHigherRepoPermission(livePerm.permission)
-      ) {
-        return yield* deny({
-          reason: 'missing_repo_authority',
-          surface: input.surface,
-        })
-      }
-      if (!input.requireWrite && livePerm.permission === 'none') {
-        return yield* deny({
-          reason: 'missing_repo_authority',
+          reason: permDenial,
           surface: input.surface,
         })
       }
@@ -241,32 +244,32 @@ export const AuthorityServiceLive = Layer.effect(
         return yield* CommandNotFoundError.make({ commandId: input.commandId })
       }
       const command = maybeCommand.value
-      if (
-        command.organizationId !== input.organizationId ||
-        command.actor.organizationId !== input.organizationId ||
-        String(command.changeRequestKey) !== input.entityKey
-      ) {
+      const executeDenial = Match.value({
+        tenantMismatch:
+          command.organizationId !== input.organizationId ||
+          command.actor.organizationId !== input.organizationId ||
+          String(command.changeRequestKey) !== input.entityKey,
+        surfaceDisallowed: !isSurfaceAllowedToInitiate({
+          actionKind: command.actionKind,
+          surface: command.actor.surface,
+        }),
+      }).pipe(
+        Match.when({ tenantMismatch: true }, () => 'tenant_mismatch' as const),
+        Match.when(
+          { surfaceDisallowed: true },
+          () => 'surface_action_forbidden' as const,
+        ),
+        Match.orElse(() => undefined),
+      )
+      if (executeDenial !== undefined) {
         return yield* deny({
-          reason: 'tenant_mismatch',
+          reason: executeDenial,
           surface: command.actor.surface,
         })
       }
-
       if (command.actionKind === 'start_verification_attempt') {
         return yield* deny({
           reason: 'action_kind_mismatch',
-          surface: command.actor.surface,
-        })
-      }
-
-      if (
-        !isSurfaceAllowedToInitiate({
-          actionKind: command.actionKind,
-          surface: command.actor.surface,
-        })
-      ) {
-        return yield* deny({
-          reason: 'surface_action_forbidden',
           surface: command.actor.surface,
         })
       }
@@ -323,19 +326,28 @@ export const AuthorityServiceLive = Layer.effect(
         ),
         Match.when('delegated_config_update', () =>
           Effect.gen(function* () {
-            if (command.status !== 'queued') {
+            const delegatedPrecheck = Match.value({
+              notQueued: command.status !== 'queued',
+              badKey:
+                command.configKey === undefined ||
+                !isAllowedDelegatedMcpConfigKey(command.configKey),
+            }).pipe(
+              Match.when(
+                { notQueued: true },
+                () => 'command_not_pending' as const,
+              ),
+              Match.when(
+                { badKey: true },
+                () => 'disallowed_config_key' as const,
+              ),
+              Match.orElse(() => undefined),
+            )
+            if (delegatedPrecheck !== undefined) {
+              if (delegatedPrecheck === 'disallowed_config_key') {
+                yield* recordMcpGrantDenied('disallowed_config_key')
+              }
               return yield* deny({
-                reason: 'command_not_pending',
-                surface: command.actor.surface,
-              })
-            }
-            if (
-              command.configKey === undefined ||
-              !isAllowedDelegatedMcpConfigKey(command.configKey)
-            ) {
-              yield* recordMcpGrantDenied('disallowed_config_key')
-              return yield* deny({
-                reason: 'disallowed_config_key',
+                reason: delegatedPrecheck,
                 surface: command.actor.surface,
               })
             }
@@ -460,25 +472,31 @@ export const AuthorityServiceLive = Layer.effect(
             })
           }
           const command = maybeCommand.value
-          if (
-            command.organizationId !== input.organizationId ||
-            command.actor.organizationId !== input.organizationId ||
-            String(command.changeRequestKey) !== input.entityKey
-          ) {
+          const confirmDenial = Match.value({
+            tenantMismatch:
+              command.organizationId !== input.organizationId ||
+              command.actor.organizationId !== input.organizationId ||
+              String(command.changeRequestKey) !== input.entityKey,
+            notHumanAttested: !isHumanAttestedAction(command.actionKind),
+            notPending: command.status !== 'pending_webauthn',
+          }).pipe(
+            Match.when(
+              { tenantMismatch: true },
+              () => 'tenant_mismatch' as const,
+            ),
+            Match.when(
+              { notHumanAttested: true },
+              () => 'action_kind_mismatch' as const,
+            ),
+            Match.when(
+              { notPending: true },
+              () => 'command_not_pending' as const,
+            ),
+            Match.orElse(() => undefined),
+          )
+          if (confirmDenial !== undefined) {
             return yield* deny({
-              reason: 'tenant_mismatch',
-              surface: 'web_inbox',
-            })
-          }
-          if (!isHumanAttestedAction(command.actionKind)) {
-            return yield* deny({
-              reason: 'action_kind_mismatch',
-              surface: 'web_inbox',
-            })
-          }
-          if (command.status !== 'pending_webauthn') {
-            return yield* deny({
-              reason: 'command_not_pending',
+              reason: confirmDenial,
               surface: 'web_inbox',
             })
           }
@@ -642,25 +660,28 @@ export const AuthorityServiceLive = Layer.effect(
           })
         }
         const command = maybeCommand.value
-        if (
-          command.organizationId !== input.organizationId ||
-          command.actor.organizationId !== input.organizationId ||
-          String(command.changeRequestKey) !== input.entityKey
-        ) {
+        const attemptDenial = Match.value({
+          tenantMismatch:
+            command.organizationId !== input.organizationId ||
+            command.actor.organizationId !== input.organizationId ||
+            String(command.changeRequestKey) !== input.entityKey,
+          wrongKind: command.actionKind !== 'start_verification_attempt',
+          notQueued: command.status !== 'queued',
+        }).pipe(
+          Match.when(
+            { tenantMismatch: true },
+            () => 'tenant_mismatch' as const,
+          ),
+          Match.when(
+            { wrongKind: true },
+            () => 'action_kind_mismatch' as const,
+          ),
+          Match.when({ notQueued: true }, () => 'command_not_pending' as const),
+          Match.orElse(() => undefined),
+        )
+        if (attemptDenial !== undefined) {
           return yield* deny({
-            reason: 'tenant_mismatch',
-            surface: command.actor.surface,
-          })
-        }
-        if (command.actionKind !== 'start_verification_attempt') {
-          return yield* deny({
-            reason: 'action_kind_mismatch',
-            surface: command.actor.surface,
-          })
-        }
-        if (command.status !== 'queued') {
-          return yield* deny({
-            reason: 'command_not_pending',
+            reason: attemptDenial,
             surface: command.actor.surface,
           })
         }
