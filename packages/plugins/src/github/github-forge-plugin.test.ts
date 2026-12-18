@@ -6,6 +6,7 @@ import * as Exit from 'effect/Exit'
 import * as HttpClient from 'effect/http/HttpClient'
 import * as HttpClientResponse from 'effect/http/HttpClientResponse'
 import * as Layer from 'effect/Layer'
+import * as Match from 'effect/Match'
 import * as Redacted from 'effect/Redacted'
 import * as Result from 'effect/Result'
 import * as Schema from 'effect/Schema'
@@ -226,79 +227,70 @@ describe('GitHubForgePluginLive Properties & Scenarios (@distilled.cloud/github)
             Effect.succeed(
               makeGitHubPluginLayer({
                 webhookSecret: secret,
-                httpHandler: (url) => {
-                  if (
-                    Str.endsWith('/collaborators/alice/permission')(
-                      url.pathname,
-                    )
-                  ) {
-                    return {
-                      status: 200,
-                      body: {
-                        permission: 'write',
-                        role_name: 'maintain',
-                        user: { id: 555, login: 'alice' },
-                      },
-                    }
-                  }
-                  if (
-                    Str.endsWith('/collaborators/escalated/permission')(
-                      url.pathname,
-                    )
-                  ) {
-                    return {
-                      status: 200,
-                      body: {
-                        permission: 'none',
-                        role_name: 'admin',
-                        user: { id: 556, login: 'escalated' },
-                      },
-                    }
-                  }
-                  if (
-                    Str.endsWith('/collaborators/read_claims_write/permission')(
-                      url.pathname,
-                    )
-                  ) {
-                    return {
-                      status: 200,
-                      body: {
-                        permission: 'read',
-                        role_name: 'write',
-                        user: { id: 557, login: 'read_claims_write' },
-                      },
-                    }
-                  }
-                  if (
-                    Str.endsWith('/collaborators/triage_user/permission')(
-                      url.pathname,
-                    )
-                  ) {
-                    return {
-                      status: 200,
-                      body: {
-                        permission: 'read',
-                        role_name: 'triage',
-                        user: { id: 558, login: 'triage_user' },
-                      },
-                    }
-                  }
-                  if (
-                    Str.endsWith('/collaborators/wrong_id/permission')(
-                      url.pathname,
-                    )
-                  ) {
-                    return {
-                      status: 200,
-                      body: {
-                        permission: 'admin',
-                        role_name: 'admin',
-                        user: { id: 999999, login: 'wrong_id' },
-                      },
-                    }
-                  }
-                  return { status: 403, body: { message: 'forbidden' } }
-                },
+                httpHandler: (url) =>
+                  Match.value(url.pathname).pipe(
+                    Match.when(
+                      Str.endsWith('/collaborators/alice/permission'),
+                      () => ({
+                        status: 200,
+                        body: {
+                          permission: 'write',
+                          role_name: 'maintain',
+                          user: { id: 555, login: 'alice' },
+                        },
+                      }),
+                    ),
+                    Match.when(
+                      Str.endsWith('/collaborators/escalated/permission'),
+                      () => ({
+                        status: 200,
+                        body: {
+                          permission: 'none',
+                          role_name: 'admin',
+                          user: { id: 556, login: 'escalated' },
+                        },
+                      }),
+                    ),
+                    Match.when(
+                      Str.endsWith(
+                        '/collaborators/read_claims_write/permission',
+                      ),
+                      () => ({
+                        status: 200,
+                        body: {
+                          permission: 'read',
+                          role_name: 'write',
+                          user: { id: 557, login: 'read_claims_write' },
+                        },
+                      }),
+                    ),
+                    Match.when(
+                      Str.endsWith('/collaborators/triage_user/permission'),
+                      () => ({
+                        status: 200,
+                        body: {
+                          permission: 'read',
+                          role_name: 'triage',
+                          user: { id: 558, login: 'triage_user' },
+                        },
+                      }),
+                    ),
+                    Match.when(
+                      Str.endsWith('/collaborators/wrong_id/permission'),
+                      () => ({
+                        status: 200,
+                        body: {
+                          permission: 'admin',
+                          role_name: 'admin',
+                          user: { id: 999999, login: 'wrong_id' },
+                        },
+                      }),
+                    ),
+                    Match.orElse(() => ({
+                      status: 403,
+                      body: { message: 'forbidden' },
+                    })),
+                  ),
               }),
             ),
           )

@@ -74,6 +74,34 @@ export type WebAuthnCredentialId = typeof WebAuthnCredentialId.Type
 export const McpGrantId = Schema.NonEmptyString.pipe(Schema.brand('McpGrantId'))
 export type McpGrantId = typeof McpGrantId.Type
 
+export const DerivedCheckSetId = Schema.NonEmptyString.pipe(
+  Schema.brand('DerivedCheckSetId'),
+)
+export type DerivedCheckSetId = typeof DerivedCheckSetId.Type
+
+export const CheckIntentId = Schema.NonEmptyString.pipe(
+  Schema.brand('CheckIntentId'),
+)
+export type CheckIntentId = typeof CheckIntentId.Type
+
+export const ChallengeId = Schema.NonEmptyString.pipe(
+  Schema.brand('ChallengeId'),
+)
+export type ChallengeId = typeof ChallengeId.Type
+
+export const BudgetReservationId = Schema.NonEmptyString.pipe(
+  Schema.brand('BudgetReservationId'),
+)
+export type BudgetReservationId = typeof BudgetReservationId.Type
+
+export const ArtifactId = Schema.NonEmptyString.pipe(Schema.brand('ArtifactId'))
+export type ArtifactId = typeof ArtifactId.Type
+
+export const PatchReportId = Schema.NonEmptyString.pipe(
+  Schema.brand('PatchReportId'),
+)
+export type PatchReportId = typeof PatchReportId.Type
+
 export const CommitSha = Schema.String.pipe(
   Schema.check(Schema.isPattern(/^[a-f0-9]{40}$/)),
   Schema.brand('CommitSha'),
@@ -119,36 +147,21 @@ const decodePrNumberOption = Schema.decodeUnknownOption(PullRequestNumber)
 
 export const parseChangeRequestKey = (
   raw: string,
-): Option.Option<ChangeRequestKeyParts> => {
-  const validKey = decodeChangeRequestKeyOption(raw)
-  if (Option.isNone(validKey)) {
-    return Option.none()
-  }
-  const parts = Str.split(':')(validKey.value)
-  if (parts.length !== 4) {
-    return Option.none()
-  }
-  const [orgRaw, installRaw, repoRaw, prRaw] = parts
-  const organizationId = decodeOrgIdOption(orgRaw)
-  const installationId = decodeInstallIdOption(installRaw)
-  const repositoryNodeId = decodeRepoNodeIdOption(repoRaw)
-  const pullRequestNumber = decodePrNumberOption(Number(prRaw))
-  if (
-    Option.isNone(organizationId) ||
-    Option.isNone(installationId) ||
-    Option.isNone(repositoryNodeId) ||
-    Option.isNone(pullRequestNumber) ||
-    prRaw !== String(pullRequestNumber.value)
-  ) {
-    return Option.none()
-  }
-  return Option.some({
-    organizationId: organizationId.value,
-    installationId: installationId.value,
-    repositoryNodeId: repositoryNodeId.value,
-    pullRequestNumber: pullRequestNumber.value,
-  })
-}
+): Option.Option<ChangeRequestKeyParts> =>
+  decodeChangeRequestKeyOption(raw).pipe(
+    Option.map(Str.split(':')),
+    Option.filter((parts) => parts.length === 4),
+    Option.flatMap(([orgRaw, installRaw, repoRaw, prRaw]) =>
+      Option.all({
+        organizationId: decodeOrgIdOption(orgRaw),
+        installationId: decodeInstallIdOption(installRaw),
+        repositoryNodeId: decodeRepoNodeIdOption(repoRaw),
+        pullRequestNumber: decodePrNumberOption(Number(prRaw)).pipe(
+          Option.filter((num) => prRaw === String(num)),
+        ),
+      }),
+    ),
+  )
 
 export const InterfaceSurface = Schema.Literals([
   'web_inbox',

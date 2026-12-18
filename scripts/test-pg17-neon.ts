@@ -109,7 +109,7 @@ const provisionLeastPrivilegeAppRole = (input: {
       'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO patchplane_app',
     )
     yield* sql.unsafe(
-      'REVOKE UPDATE, DELETE ON authorization_receipts FROM patchplane_app',
+      'REVOKE UPDATE, DELETE ON authorization_receipts, derived_check_sets, derived_check_challenges, patch_reports FROM patchplane_app',
     )
   }).pipe(Effect.scoped)
 
@@ -203,7 +203,7 @@ const program = Effect.gen(function* () {
     )
 
     yield* Console.log(
-      '[neon-pg17] Running tests/integration/postgres-authority-concurrency.test.ts against live Neon PG17...',
+      '[neon-pg17] Running Phase 1 & Phase 2A integration suites against live Neon PG17...',
     )
     yield* runSubprocess({
       step: 'vitest-integration',

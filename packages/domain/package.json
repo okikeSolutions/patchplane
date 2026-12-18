@@ -6,7 +6,10 @@
   "exports": {
     "./ids": "./src/ids.ts",
     "./errors": "./src/errors.ts",
-    "./authority": "./src/authority.ts"
+    "./authority": "./src/authority.ts",
+    "./verifier": "./src/verifier.ts",
+    "./budget": "./src/budget.ts",
+    "./report": "./src/report.ts"
   },
   "dependencies": {
     "effect": "4.2.1"

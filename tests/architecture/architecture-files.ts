@@ -3,6 +3,7 @@ import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import * as FileSystem from 'effect/FileSystem'
 import * as Layer from 'effect/Layer'
+import * as Match from 'effect/Match'
 import * as Order from 'effect/Order'
 import * as Path from 'effect/Path'
 import type { PlatformError } from 'effect/PlatformError'
@@ -58,15 +59,24 @@ const walkDir = (
       }
       const full = path.join(absDir, entry)
       const info = yield* fs.stat(full)
-      if (info.type === 'Directory') {
-        const nested = yield* walkDir(full, root)
-        files.push(...nested)
-      } else if (
-        info.type === 'File' &&
-        (Str.endsWith('.ts')(entry) || Str.endsWith('.tsx')(entry))
-      ) {
-        files.push(Str.replaceAll('\\', '/')(path.relative(root, full)))
-      }
+      const discovered = yield* Match.value(info.type).pipe(
+        Match.when('Directory', () => walkDir(full, root)),
+        Match.when('File', () =>
+          Effect.succeed(
+            Match.value(
+              Str.endsWith('.ts')(entry) || Str.endsWith('.tsx')(entry),
+            ).pipe(
+              Match.when(true, () => [
+                Str.replaceAll('\\', '/')(path.relative(root, full)),
+              ]),
+              Match.when(false, () => []),
+              Match.exhaustive,
+            ),
+          ),
+        ),
+        Match.orElse(() => Effect.succeed([])),
+      )
+      files.push(...discovered)
     }
     return files
   })

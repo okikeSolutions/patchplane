@@ -3,13 +3,14 @@ import * as Arr from 'effect/Array'
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Match from 'effect/Match'
 import * as Predicate from 'effect/Predicate'
 import * as Rec from 'effect/Record'
 import * as Schema from 'effect/Schema'
 import * as Str from 'effect/String'
 import { runEffectScenario } from '@patchplane/testing'
 import {
-  PHASE1_MIGRATION_PATH,
+  MIGRATION_PATHS,
   TENANT_SCOPED_TABLES,
 } from '../../packages/plugins/src/postgres/schema-manifest.ts'
 import {
@@ -105,13 +106,20 @@ const walkAstNodes = (
   visit(node)
   for (const [key, value] of Rec.toEntries(node)) {
     if (key === 'parent') continue
-    if (Arr.isArray(value)) {
-      for (const item of value) {
-        walkAstNodes(item, visit, visited)
-      }
-    } else if (Predicate.isReadonlyObject(value)) {
-      walkAstNodes(value, visit, visited)
-    }
+    Match.value(value).pipe(
+      Match.when(
+        (v: unknown): v is ReadonlyArray<unknown> => Arr.isArray(v),
+        (items) => {
+          for (const item of items) {
+            walkAstNodes(item, visit, visited)
+          }
+        },
+      ),
+      Match.when(Predicate.isReadonlyObject, (child) => {
+        walkAstNodes(child, visit, visited)
+      }),
+      Match.orElse(() => undefined),
+    )
   }
 }
 
@@ -119,23 +127,31 @@ const extractStaticStringLiteral = (node: unknown): string | undefined => {
   if (!Predicate.isReadonlyObject(node)) {
     return undefined
   }
-  if (node.type === 'Literal' && typeof node.value === 'string') {
-    return node.value
-  }
-  if (node.type === 'TemplateLiteral' && Arr.isArray(node.quasis)) {
-    const parts: Array<string> = []
-    for (const q of node.quasis) {
-      if (
-        Predicate.isReadonlyObject(q) &&
-        Predicate.isReadonlyObject(q.value) &&
-        typeof q.value.raw === 'string'
-      ) {
-        parts.push(q.value.raw)
+  return Match.value(node.type).pipe(
+    Match.when('Literal', () => {
+      if (typeof node.value === 'string') {
+        return node.value
       }
-    }
-    return Arr.join(parts, '')
-  }
-  return undefined
+      return undefined
+    }),
+    Match.when('TemplateLiteral', () => {
+      if (!Arr.isArray(node.quasis)) {
+        return undefined
+      }
+      const parts: Array<string> = []
+      for (const q of node.quasis) {
+        if (
+          Predicate.isReadonlyObject(q) &&
+          Predicate.isReadonlyObject(q.value) &&
+          typeof q.value.raw === 'string'
+        ) {
+          parts.push(q.value.raw)
+        }
+      }
+      return Arr.join(parts, '')
+    }),
+    Match.orElse(() => undefined),
+  )
 }
 
 const extractImports = (
@@ -146,19 +162,28 @@ const extractImports = (
   const specifiers: Array<string> = []
   walkAstNodes(parsed.program, (node) => {
     const type = node.type
-    if (
-      (type === 'ImportDeclaration' ||
-        type === 'ExportAllDeclaration' ||
-        type === 'ExportNamedDeclaration') &&
-      Predicate.isReadonlyObject(node.source) &&
-      typeof node.source.value === 'string'
-    ) {
-      specifiers.push(node.source.value)
-    } else if (type === 'ImportExpression') {
-      const lit = extractStaticStringLiteral(node.source)
-      if (lit !== undefined) {
-        specifiers.push(lit)
-      }
+    const specifier = Match.value(type).pipe(
+      Match.whenOr(
+        'ImportDeclaration',
+        'ExportAllDeclaration',
+        'ExportNamedDeclaration',
+        () => {
+          if (
+            Predicate.isReadonlyObject(node.source) &&
+            typeof node.source.value === 'string'
+          ) {
+            return node.source.value
+          }
+          return undefined
+        },
+      ),
+      Match.when('ImportExpression', () =>
+        extractStaticStringLiteral(node.source),
+      ),
+      Match.orElse(() => undefined),
+    )
+    if (specifier !== undefined) {
+      specifiers.push(specifier)
     }
   })
   return specifiers
@@ -171,21 +196,28 @@ const scanWebAstForUnsafeSinks = (
   const parsed = parseSourceAst({ file, source })
   const violations: Array<string> = []
   walkAstNodes(parsed.program, (node) => {
-    if (node.type !== 'CallExpression') return
-    if (!Predicate.isReadonlyObject(node.callee)) return
-    const callee = node.callee
-    if (callee.type !== 'MemberExpression') return
-    let propName: string | undefined
     if (
-      callee.computed === false &&
-      Predicate.isReadonlyObject(callee.property) &&
-      callee.property.type === 'Identifier' &&
-      typeof callee.property.name === 'string'
+      node.type !== 'CallExpression' ||
+      !Predicate.isReadonlyObject(node.callee) ||
+      node.callee.type !== 'MemberExpression'
     ) {
-      propName = callee.property.name
-    } else if (callee.computed === true) {
-      propName = extractStaticStringLiteral(callee.property)
+      return
     }
+    const callee = node.callee
+    const propName: string | undefined = Match.value(callee.computed).pipe(
+      Match.when(false, () => {
+        if (
+          Predicate.isReadonlyObject(callee.property) &&
+          callee.property.type === 'Identifier' &&
+          typeof callee.property.name === 'string'
+        ) {
+          return callee.property.name
+        }
+        return undefined
+      }),
+      Match.when(true, () => extractStaticStringLiteral(callee.property)),
+      Match.orElse(() => undefined),
+    )
     if (propName === 'style' || propName === 'attrs') {
       violations.push(`${file}:.${propName}()`)
       return
@@ -490,10 +522,12 @@ describe('Phase 0 Mechanical Architecture & Security Scenarios', () => {
         runEffectScenario(({ given, when, then }) =>
           Effect.gen(function* () {
             const files = yield* given(
-              'the Phase-1 PostgreSQL migration SQL and RLS helper source',
+              'all PostgreSQL migration SQL files and the RLS helper source',
               Effect.all(
                 {
-                  migrationSql: readRepoFile(PHASE1_MIGRATION_PATH),
+                  migrationSql: Effect.forEach(MIGRATION_PATHS, readRepoFile, {
+                    concurrency: 4,
+                  }).pipe(Effect.map(Arr.join('\n'))),
                   rlsHelper: readRepoFile(
                     'packages/plugins/src/postgres/rls.ts',
                   ),

@@ -7,12 +7,19 @@
     "./ports/AuthIdentityPort": "./src/ports/AuthIdentityPort.ts",
     "./ports/AuthorityStore": "./src/ports/AuthorityStore.ts",
     "./ports/ForgeAuthorityPort": "./src/ports/ForgeAuthorityPort.ts",
+    "./ports/SourceFetchPort": "./src/ports/SourceFetchPort.ts",
+    "./ports/VerifierLedgerStore": "./src/ports/VerifierLedgerStore.ts",
     "./ports/WebAuthnVerifierPort": "./src/ports/WebAuthnVerifierPort.ts",
+    "./services/ArchiveAndExtensionGuard": "./src/services/ArchiveAndExtensionGuard.ts",
     "./services/AuthorityService": "./src/services/AuthorityService.ts",
+    "./services/BudgetLedgerService": "./src/services/BudgetLedgerService.ts",
+    "./services/PatchReportProjector": "./src/services/PatchReportProjector.ts",
+    "./services/VerifierIndependenceService": "./src/services/VerifierIndependenceService.ts",
     "./services/WebAuthnStepUpService": "./src/services/WebAuthnStepUpService.ts",
     "./entities/ChangeRequestEntityLive": "./src/entities/ChangeRequestEntityLive.ts",
     "./entities/OrganizationInboxEntityLive": "./src/entities/OrganizationInboxEntityLive.ts",
-    "./testing/InMemoryAuthorityStore": "./src/testing/InMemoryAuthorityStore.ts"
+    "./testing/InMemoryAuthorityStore": "./src/testing/InMemoryAuthorityStore.ts",
+    "./testing/InMemoryVerifierLedgerStore": "./src/testing/InMemoryVerifierLedgerStore.ts"
   },
   "dependencies": {
     "@patchplane/contracts": "workspace:*",

@@ -1,4 +1,5 @@
 import * as Arr from 'effect/Array'
+import * as Match from 'effect/Match'
 import * as Num from 'effect/Number'
 import * as Option from 'effect/Option'
 import * as Result from 'effect/Result'
@@ -129,36 +130,35 @@ export const makeInboxSecurityHeaders = (
  */
 export const isSafeInboxUrl = (rawUrl: string): boolean => {
   const trimmed = Str.trim(rawUrl)
-  if (
-    trimmed === '' ||
-    Str.includes('\\')(trimmed) ||
-    hasControlOrWhitespace(trimmed)
-  ) {
-    return false
-  }
-  if (Str.startsWith('/')(trimmed)) {
-    if (Str.startsWith('//')(trimmed)) {
-      return false
-    }
-    const resolved = decodeHttpsUrl(`https://inbox.invalid${trimmed}`)
-    if (resolved._tag === 'None') {
-      return false
-    }
-    return (
-      resolved.value.origin === 'https://inbox.invalid' &&
-      resolved.value.username === '' &&
-      resolved.value.password === ''
-    )
-  }
-  const parsed = decodeHttpsUrl(trimmed)
-  if (parsed._tag === 'None') {
-    return false
-  }
-  return (
-    parsed.value.protocol === 'https:' &&
-    parsed.value.hostname.length > 0 &&
-    parsed.value.username === '' &&
-    parsed.value.password === ''
+  return Match.value({
+    invalidChars:
+      trimmed === '' ||
+      Str.includes('\\')(trimmed) ||
+      hasControlOrWhitespace(trimmed),
+    protocolRelative: Str.startsWith('//')(trimmed),
+    rootRelative: Str.startsWith('/')(trimmed),
+  }).pipe(
+    Match.when({ invalidChars: true }, () => false),
+    Match.when({ protocolRelative: true }, () => false),
+    Match.when({ rootRelative: true }, () =>
+      Option.exists(
+        decodeHttpsUrl(`https://inbox.invalid${trimmed}`),
+        (resolved) =>
+          resolved.origin === 'https://inbox.invalid' &&
+          resolved.username === '' &&
+          resolved.password === '',
+      ),
+    ),
+    Match.orElse(() =>
+      Option.exists(
+        decodeHttpsUrl(trimmed),
+        (parsed) =>
+          parsed.protocol === 'https:' &&
+          parsed.hostname.length > 0 &&
+          parsed.username === '' &&
+          parsed.password === '',
+      ),
+    ),
   )
 }
 

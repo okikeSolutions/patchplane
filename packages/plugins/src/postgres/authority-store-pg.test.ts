@@ -4,6 +4,7 @@ import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Layer from 'effect/Layer'
+import * as Match from 'effect/Match'
 import * as Option from 'effect/Option'
 import * as Reactivity from 'effect/reactivity/Reactivity'
 import * as Ref from 'effect/Ref'
@@ -358,21 +359,24 @@ describe('AuthorityStorePgLive PostgreSQL Wire & Locking Scenarios', () => {
           const fakePg = yield* given(
             'a Postgres wire fake accepting challenge consumption, monotonic signCount update, and command approval',
             makeFakePgSqlClient({
-              onQuery: (sqlText) => {
-                if (Str.includes('FROM change_requests')(sqlText)) {
-                  return [{ decision_version: 0, attempt_generation: 0 }]
-                }
-                if (Str.includes('UPDATE webauthn_challenges')(sqlText)) {
-                  return [{ challenge_id: CHALLENGE_ID }]
-                }
-                if (Str.includes('UPDATE webauthn_credentials')(sqlText)) {
-                  return [{ credential_id: CRED_ID }]
-                }
-                if (Str.includes('UPDATE change_request_commands')(sqlText)) {
-                  return [{ command_id: CMD_ID }]
-                }
-                return []
-              },
+              onQuery: (sqlText) =>
+                Match.value(sqlText).pipe(
+                  Match.when(Str.includes('FROM change_requests'), () => [
+                    { decision_version: 0, attempt_generation: 0 },
+                  ]),
+                  Match.when(Str.includes('UPDATE webauthn_challenges'), () => [
+                    { challenge_id: CHALLENGE_ID },
+                  ]),
+                  Match.when(
+                    Str.includes('UPDATE webauthn_credentials'),
+                    () => [{ credential_id: CRED_ID }],
+                  ),
+                  Match.when(
+                    Str.includes('UPDATE change_request_commands'),
+                    () => [{ command_id: CMD_ID }],
+                  ),
+                  Match.orElse(() => []),
+                ),
             }),
           )
 

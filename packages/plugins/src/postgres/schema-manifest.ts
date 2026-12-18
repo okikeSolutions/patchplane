@@ -1,8 +1,16 @@
 export const PHASE1_MIGRATION_PATH =
   'packages/plugins/src/postgres/migrations/0001_phase1_authority_and_rls.sql'
 
+export const PHASE2_MIGRATION_PATH =
+  'packages/plugins/src/postgres/migrations/0002_phase2_verifier_and_budget.sql'
+
+export const MIGRATION_PATHS: ReadonlyArray<string> = [
+  PHASE1_MIGRATION_PATH,
+  PHASE2_MIGRATION_PATH,
+]
+
 /**
- * Exhaustive list of tenant-scoped PostgreSQL tables in Phase 1.
+ * Exhaustive list of tenant-scoped PostgreSQL tables across all migrations.
  * Mechanically verified by `tests/architecture/architecture-boundaries.test.ts`
  * to require `ENABLE ROW LEVEL SECURITY`, `FORCE ROW LEVEL SECURITY`, and a
  * per-table `CREATE POLICY ... NULLIF(current_setting('app.current_org_id', true), '')`.
@@ -22,4 +30,12 @@ export const TENANT_SCOPED_TABLES: ReadonlyArray<string> = [
   'organization_inbox_cursors',
   'inbox_events',
   'inbox_subscriber_revocations',
+  'derived_check_sets',
+  'derived_check_challenges',
+  'change_request_budgets',
+  'org_budget_ledgers',
+  'budget_reservations',
+  'patch_reports',
+  'report_artifacts',
+  'forge_publications',
 ]

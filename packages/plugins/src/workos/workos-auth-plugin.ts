@@ -216,22 +216,31 @@ export const WorkosAuthPluginLive = Layer.effect(
           input.redirectUri,
           input.operation,
         )
-        if (!allowedRedirectSet.has(normalizedRedirect)) {
+        const oauthParamError = Match.value({
+          redirectAllowed: allowedRedirectSet.has(normalizedRedirect),
+          validState: SAFE_STATE_PATTERN.test(input.state),
+          validChallenge: RFC7636_S256_CHALLENGE_PATTERN.test(
+            input.codeChallenge,
+          ),
+        }).pipe(
+          Match.when(
+            { redirectAllowed: false },
+            () => 'redirect_uri_not_allowed' as const,
+          ),
+          Match.when(
+            { validState: false },
+            () => 'invalid_csrf_state' as const,
+          ),
+          Match.when(
+            { validChallenge: false },
+            () => 'invalid_pkce_code_challenge' as const,
+          ),
+          Match.orElse(() => undefined),
+        )
+        if (oauthParamError !== undefined) {
           return yield* AuthIdentityError.make({
             operation: input.operation,
-            reason: 'redirect_uri_not_allowed',
-          })
-        }
-        if (!SAFE_STATE_PATTERN.test(input.state)) {
-          return yield* AuthIdentityError.make({
-            operation: input.operation,
-            reason: 'invalid_csrf_state',
-          })
-        }
-        if (!RFC7636_S256_CHALLENGE_PATTERN.test(input.codeChallenge)) {
-          return yield* AuthIdentityError.make({
-            operation: input.operation,
-            reason: 'invalid_pkce_code_challenge',
+            reason: oauthParamError,
           })
         }
         return normalizedRedirect

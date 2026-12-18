@@ -11,7 +11,6 @@ import * as Effect from 'effect/Effect'
 import * as HttpClient from 'effect/http/HttpClient'
 import * as Layer from 'effect/Layer'
 import * as Match from 'effect/Match'
-import * as Option from 'effect/Option'
 import * as Redacted from 'effect/Redacted'
 import * as Schema from 'effect/Schema'
 import * as Str from 'effect/String'
@@ -353,51 +352,53 @@ export const GitHubForgePluginBaseLayer = Layer.effect(
       }) =>
         Effect.gen(function* () {
           yield* verifyWebhookSignature({ rawBody, signatureHeader })
-          const trimmedDeliveryGuid = Str.trim(deliveryGuid)
-          if (trimmedDeliveryGuid === '') {
+          const trimmedDeliveryGuid = yield* Effect.succeed(
+            Str.trim(deliveryGuid),
+          ).pipe(
+            Effect.filterOrFail(
+              (guid) => guid !== '',
+              () => ForgeWebhookError.make({ reason: 'invalid_payload' }),
+            ),
+          )
+          const payload = yield* Effect.fromOption(
+            decodeIssueCommentPayload(rawBody),
+          ).pipe(
+            Effect.mapError(() =>
+              ForgeWebhookError.make({ reason: 'invalid_payload' }),
+            ),
+          )
+          const webhookRejection = Match.value({
+            unsupportedAction: payload.action !== 'created',
+            notPr:
+              payload.issue.pull_request === undefined ||
+              payload.issue.pull_request === null,
+            nonHuman:
+              payload.sender.type !== 'User' ||
+              payload.comment.user.type !== 'User',
+            senderMismatch: payload.sender.id !== payload.comment.user.id,
+            viaApp:
+              payload.comment.performed_via_github_app !== undefined &&
+              payload.comment.performed_via_github_app !== null,
+          }).pipe(
+            Match.when(
+              { unsupportedAction: true },
+              () => 'unsupported_action' as const,
+            ),
+            Match.when({ notPr: true }, () => 'not_a_pull_request' as const),
+            Match.when({ nonHuman: true }, () => 'non_human_sender' as const),
+            Match.when(
+              { senderMismatch: true },
+              () => 'sender_comment_mismatch' as const,
+            ),
+            Match.when(
+              { viaApp: true },
+              () => 'performed_via_github_app' as const,
+            ),
+            Match.orElse(() => undefined),
+          )
+          if (webhookRejection !== undefined) {
             return yield* ForgeWebhookError.make({
-              reason: 'invalid_payload',
-            })
-          }
-          const decodedOpt = decodeIssueCommentPayload(rawBody)
-          if (Option.isNone(decodedOpt)) {
-            return yield* ForgeWebhookError.make({
-              reason: 'invalid_payload',
-            })
-          }
-          const payload = decodedOpt.value
-          if (payload.action !== 'created') {
-            return yield* ForgeWebhookError.make({
-              reason: 'unsupported_action',
-            })
-          }
-          if (
-            payload.issue.pull_request === undefined ||
-            payload.issue.pull_request === null
-          ) {
-            return yield* ForgeWebhookError.make({
-              reason: 'not_a_pull_request',
-            })
-          }
-          if (
-            payload.sender.type !== 'User' ||
-            payload.comment.user.type !== 'User'
-          ) {
-            return yield* ForgeWebhookError.make({
-              reason: 'non_human_sender',
-            })
-          }
-          if (payload.sender.id !== payload.comment.user.id) {
-            return yield* ForgeWebhookError.make({
-              reason: 'sender_comment_mismatch',
-            })
-          }
-          if (
-            payload.comment.performed_via_github_app !== undefined &&
-            payload.comment.performed_via_github_app !== null
-          ) {
-            return yield* ForgeWebhookError.make({
-              reason: 'performed_via_github_app',
+              reason: webhookRejection,
             })
           }
           const verified: VerifiedIssueCommentEvent = {
