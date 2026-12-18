@@ -6,11 +6,13 @@ import * as GitHubCredentials from '@distilled.cloud/github/Credentials'
 import * as GitHubRepos from '@distilled.cloud/github/repos'
 import * as GitHubWebhooks from '@distilled.cloud/github/Webhooks'
 import * as Clock from 'effect/Clock'
+import * as Config from 'effect/Config'
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as HttpClient from 'effect/http/HttpClient'
 import * as Layer from 'effect/Layer'
 import * as Match from 'effect/Match'
+import * as Option from 'effect/Option'
 import * as Redacted from 'effect/Redacted'
 import * as Schema from 'effect/Schema'
 import * as Str from 'effect/String'
@@ -490,4 +492,50 @@ export const GitHubForgePluginBaseLayer = Layer.effect(
  */
 export const GitHubForgePluginLive = GitHubForgePluginBaseLayer.pipe(
   Layer.provide(TimingSafeEqualNode.layer),
+)
+
+/**
+ * Loads `GitHubForgeConfig` from the active `effect/ConfigProvider` using
+ * `Config.Redacted` for both `GITHUB_WEBHOOK_SECRET` and
+ * `GITHUB_APP_PRIVATE_KEY`, wiring per-installation RS256 token minting with
+ * the host `HttpClient`.
+ *
+ * @stability unstable
+ */
+export const GitHubForgeConfigFromConfig: Layer.Layer<
+  GitHubForgeConfig,
+  Config.ConfigError,
+  HttpClient.HttpClient
+> = Layer.effect(
+  GitHubForgeConfig,
+  Effect.gen(function* () {
+    const httpClient = yield* HttpClient.HttpClient
+    const raw = yield* Config.all({
+      webhookSecret: Config.Redacted('GITHUB_WEBHOOK_SECRET'),
+      appId: Config.NonEmptyString('GITHUB_APP_ID'),
+      privateKey: Config.Redacted('GITHUB_APP_PRIVATE_KEY'),
+      apiBaseUrl: Config.option(Config.NonEmptyString('GITHUB_API_BASE_URL')),
+      userAgent: Config.option(Config.NonEmptyString('GITHUB_USER_AGENT')),
+    })
+    const optionalApiBaseUrl = Option.match(raw.apiBaseUrl, {
+      onNone: () => ({}),
+      onSome: (apiBaseUrl) => ({ apiBaseUrl }),
+    })
+    const optionalUserAgent = Option.match(raw.userAgent, {
+      onNone: () => ({}),
+      onSome: (userAgent) => ({ userAgent }),
+    })
+    return {
+      webhookSecret: raw.webhookSecret,
+      ...optionalApiBaseUrl,
+      ...optionalUserAgent,
+      resolveInstallationToken: makeGitHubAppInstallationTokenResolver({
+        appId: raw.appId,
+        privateKey: raw.privateKey,
+        httpClient,
+        ...optionalApiBaseUrl,
+        ...optionalUserAgent,
+      }),
+    }
+  }),
 )

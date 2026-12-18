@@ -1,5 +1,6 @@
 import * as Arr from 'effect/Array'
 import * as Clock from 'effect/Clock'
+import * as Config from 'effect/Config'
 import * as Context from 'effect/Context'
 import * as SecureRandom from 'effect/crypto/SecureRandom'
 import * as DateTime from 'effect/DateTime'
@@ -150,7 +151,7 @@ export const defaultAnalyticsConfig = (
   enabled: Option.none(),
   policyDenied: false,
   environment: {},
-  serviceVersion: '2.0.0-phase1',
+  serviceVersion: '2.0.0-phase2',
   runtimeHost: 'cloudflare-workers',
   flushBatchSize: DEFAULT_FLUSH_BATCH_SIZE,
   maxBufferedEvents: DEFAULT_MAX_BUFFERED_EVENTS,
@@ -162,6 +163,105 @@ export const defaultAnalyticsConfig = (
   retryMaxDelayMs: DEFAULT_RETRY_MAX_DELAY_MS,
   ...overrides,
 })
+
+const PositiveIntSchema = Schema.FiniteFromString.pipe(
+  Schema.decodeTo(Schema.Int.check(Schema.isGreaterThan(0))),
+)
+
+const AnalyticsRuntimeHostConfig = Config.Literals(
+  ['cloudflare-workers', 'self-hosted', 'cli', 'test'],
+  'PATCHPLANE_RUNTIME_HOST',
+).pipe(Config.withDefault('cloudflare-workers' as const))
+
+/**
+ * Loads `AnalyticsConfig` declaratively through `effect/Config` and the active
+ * `ConfigProvider` (Cloudflare Workers `env` via `ConfigProvider.fromEnvRecord`
+ * or process environment). Automatically propagates CI and `DO_NOT_TRACK` /
+ * `DNT` opt-out flags from `ConfigProvider`.
+ */
+export const AnalyticsConfigFromConfig: Layer.Layer<
+  AnalyticsConfig,
+  Config.ConfigError
+> = Layer.effect(
+  AnalyticsConfig,
+  Config.all({
+    ingestHost: Config.NonEmptyString('PATCHPLANE_ANALYTICS_HOST').pipe(
+      Config.withDefault('https://analytics.patchplane.invalid'),
+    ),
+    ingestKey: Config.Redacted('PATCHPLANE_ANALYTICS_KEY').pipe(
+      Config.withDefault(Redacted.make('')),
+    ),
+    enabled: Config.option(Config.Boolean('PATCHPLANE_ANALYTICS_ENABLED')),
+    policyDenied: Config.Boolean('PATCHPLANE_ANALYTICS_POLICY_DENIED').pipe(
+      Config.withDefault(false),
+    ),
+    distinctId: Config.NonEmptyString('PATCHPLANE_ANALYTICS_DISTINCT_ID').pipe(
+      Config.withDefault('patchplane-worker'),
+    ),
+    serviceVersion: Config.NonEmptyString('PATCHPLANE_SERVICE_VERSION').pipe(
+      Config.withDefault('2.0.0-phase2'),
+    ),
+    runtimeHost: AnalyticsRuntimeHostConfig,
+    flushBatchSize: Config.schema(
+      PositiveIntSchema,
+      'PATCHPLANE_ANALYTICS_FLUSH_BATCH_SIZE',
+    ).pipe(Config.withDefault(DEFAULT_FLUSH_BATCH_SIZE)),
+    maxBufferedEvents: Config.schema(
+      PositiveIntSchema,
+      'PATCHPLANE_ANALYTICS_MAX_BUFFERED_EVENTS',
+    ).pipe(Config.withDefault(DEFAULT_MAX_BUFFERED_EVENTS)),
+    flushIntervalMs: Config.schema(
+      PositiveIntSchema,
+      'PATCHPLANE_ANALYTICS_FLUSH_INTERVAL_MS',
+    ).pipe(Config.withDefault(DEFAULT_FLUSH_INTERVAL_MS)),
+    sendTimeoutMs: Config.schema(
+      PositiveIntSchema,
+      'PATCHPLANE_ANALYTICS_SEND_TIMEOUT_MS',
+    ).pipe(Config.withDefault(DEFAULT_SEND_TIMEOUT_MS)),
+    shutdownFlushTimeoutMs: Config.schema(
+      PositiveIntSchema,
+      'PATCHPLANE_ANALYTICS_SHUTDOWN_FLUSH_TIMEOUT_MS',
+    ).pipe(Config.withDefault(DEFAULT_SHUTDOWN_FLUSH_TIMEOUT_MS)),
+    maxBatchRetryMs: Config.schema(
+      PositiveIntSchema,
+      'PATCHPLANE_ANALYTICS_MAX_BATCH_RETRY_MS',
+    ).pipe(Config.withDefault(DEFAULT_MAX_BATCH_RETRY_MS)),
+    retryBaseDelayMs: Config.schema(
+      PositiveIntSchema,
+      'PATCHPLANE_ANALYTICS_RETRY_BASE_DELAY_MS',
+    ).pipe(Config.withDefault(DEFAULT_RETRY_BASE_DELAY_MS)),
+    retryMaxDelayMs: Config.schema(
+      PositiveIntSchema,
+      'PATCHPLANE_ANALYTICS_RETRY_MAX_DELAY_MS',
+    ).pipe(Config.withDefault(DEFAULT_RETRY_MAX_DELAY_MS)),
+    ciEnv: Config.all({
+      CI: Config.option(Config.String('CI')),
+      GITHUB_ACTIONS: Config.option(Config.String('GITHUB_ACTIONS')),
+      GITLAB_CI: Config.option(Config.String('GITLAB_CI')),
+      BUILDKITE: Config.option(Config.String('BUILDKITE')),
+      CIRCLECI: Config.option(Config.String('CIRCLECI')),
+      JENKINS_URL: Config.option(Config.String('JENKINS_URL')),
+      TF_BUILD: Config.option(Config.String('TF_BUILD')),
+      DO_NOT_TRACK: Config.option(Config.String('DO_NOT_TRACK')),
+      DNT: Config.option(Config.String('DNT')),
+    }),
+  }).pipe(
+    Config.map(({ ciEnv, ...rest }): AnalyticsConfigShape => ({
+      ...rest,
+      environment: {
+        CI: Option.getOrUndefined(ciEnv.CI),
+        GITHUB_ACTIONS: Option.getOrUndefined(ciEnv.GITHUB_ACTIONS),
+        GITLAB_CI: Option.getOrUndefined(ciEnv.GITLAB_CI),
+        BUILDKITE: Option.getOrUndefined(ciEnv.BUILDKITE),
+        CIRCLECI: Option.getOrUndefined(ciEnv.CIRCLECI),
+        JENKINS_URL: Option.getOrUndefined(ciEnv.JENKINS_URL),
+        TF_BUILD: Option.getOrUndefined(ciEnv.TF_BUILD),
+        DO_NOT_TRACK: Option.getOrUndefined(ciEnv.DO_NOT_TRACK),
+        DNT: Option.getOrUndefined(ciEnv.DNT),
+      },
+    })),
+  ),
+)
 
 const retryDelayMs = (
   failures: number,

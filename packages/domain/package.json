@@ -9,7 +9,9 @@
     "./authority": "./src/authority.ts",
     "./verifier": "./src/verifier.ts",
     "./budget": "./src/budget.ts",
-    "./report": "./src/report.ts"
+    "./report": "./src/report.ts",
+    "./sandbox": "./src/sandbox.ts",
+    "./metering": "./src/metering.ts"
   },
   "dependencies": {
     "effect": "4.2.1"

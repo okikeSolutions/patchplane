@@ -4,20 +4,58 @@ import * as ManagedRuntime from 'effect/ManagedRuntime'
 import type { HealthCheckResponse } from '@patchplane/contracts/schemas'
 import { ChangeRequestEntityLive } from '@patchplane/core/entities/ChangeRequestEntityLive'
 import { OrganizationInboxEntityLive } from '@patchplane/core/entities/OrganizationInboxEntityLive'
-import { AuthorityServiceLive } from '@patchplane/core/services/AuthorityService'
+import {
+  AuthorityPolicyConfigFromConfig,
+  AuthorityServiceLive,
+} from '@patchplane/core/services/AuthorityService'
+import { MeteringGatewayPolicyConfigFromConfig } from '@patchplane/core/services/MeteringGatewayService'
+import { SandboxSecurityPolicyConfigFromConfig } from '@patchplane/core/services/SandboxSecurityService'
 import { WebAuthnStepUpServiceLive } from '@patchplane/core/services/WebAuthnStepUpService'
-import { AnalyticsService } from '@patchplane/observability/AnalyticsService'
-import { withObservedSpan } from '@patchplane/observability/Observability'
-import { GitHubForgePluginLive } from '@patchplane/plugins/github/github-forge-plugin'
+import {
+  AnalyticsConfigFromConfig,
+  AnalyticsService,
+} from '@patchplane/observability/AnalyticsService'
+import {
+  ObservabilityRequestScopedLive,
+  withObservedSpan,
+} from '@patchplane/observability/Observability'
+import {
+  GitHubForgeConfigFromConfig,
+  GitHubForgePluginLive,
+} from '@patchplane/plugins/github/github-forge-plugin'
 import { AuthorityStorePgLive } from '@patchplane/plugins/postgres/authority-store-pg'
+import { DaytonaProviderConfigFromConfig } from '@patchplane/plugins/sandbox/daytona-sandbox-provider'
 import { SimpleWebAuthnVerifierLive } from '@patchplane/plugins/webauthn/simplewebauthn-verifier'
-import { WorkosAuthPluginLive } from '@patchplane/plugins/workos/workos-auth-plugin'
+import {
+  WorkosAuthConfigFromConfig,
+  WorkosAuthPluginLive,
+  WorkosCredentialsFromConfig,
+} from '@patchplane/plugins/workos/workos-auth-plugin'
 
-export const WORKER_VERSION = '2.0.0-phase1'
+export const WORKER_VERSION = '2.0.0-phase2'
 
 /**
- * Composable Phase-1 Effect Cluster control-plane entity layer for Cloudflare
- * Workers Paid (`AlchemyCloudflareCluster`) and self-hosted Postgres runners.
+ * Composable control-plane `effect/Config` layer reading all Patchplane
+ * service, plugin, and observability configuration from the active
+ * `ConfigProvider` (fail-closed `ConfigError` on missing or out-of-range
+ * settings; all secrets wrapped in `Redacted.Redacted`).
+ *
+ * @stability unstable
+ */
+export const ControlPlaneConfigLayer = Layer.mergeAll(
+  AuthorityPolicyConfigFromConfig,
+  SandboxSecurityPolicyConfigFromConfig,
+  MeteringGatewayPolicyConfigFromConfig,
+  WorkosAuthConfigFromConfig,
+  WorkosCredentialsFromConfig,
+  GitHubForgeConfigFromConfig,
+  DaytonaProviderConfigFromConfig,
+  AnalyticsConfigFromConfig,
+)
+
+/**
+ * Composable Effect Cluster control-plane entity layer for Cloudflare Workers
+ * Paid (`AlchemyCloudflareCluster`) and self-hosted Postgres runners.
  * Requires `Sharding`, `SqlClient`, `SecureRandom`, and `AuthorityPolicyConfig`
  * from the host runtime so self-hosted deployments can supply their own RP ID
  * and policy settings without hardcoding hosted defaults.
@@ -30,21 +68,42 @@ export const ControlPlaneEntitiesLayer = Layer.mergeAll(
 ).pipe(Layer.provide(AuthorityServiceLive), Layer.provide(AuthorityStorePgLive))
 
 /**
- * Complete Phase-1 edge-composed control-plane host layer binding the Effect
- * Cluster entities, the cryptographic `WebAuthnStepUpServiceLive` (wired to
- * `SimpleWebAuthnVerifierLive` + `AuthorityStorePgLive`), and the concrete
- * WorkOS AuthKit and GitHub App webhook/permissions plugins.
+ * Complete edge-composed control-plane host layer binding the Effect Cluster
+ * entities, the cryptographic `WebAuthnStepUpServiceLive` (wired to
+ * `SimpleWebAuthnVerifierLive` + `AuthorityStorePgLive`), the concrete WorkOS
+ * AuthKit and GitHub App webhook/permissions plugins, and the serverless
+ * `ObservabilityRequestScopedLive` layer (`RedactedConsoleLoggerLive`,
+ * `DefectReporterLive`, and `AnalyticsServiceRequestScopedLayer`).
  *
  * @stability unstable
  */
-export const ControlPlaneHostLayer = Layer.mergeAll(
-  ControlPlaneEntitiesLayer,
+const ControlPlaneDependencyPortsLayer = Layer.mergeAll(
   WebAuthnStepUpServiceLive.pipe(
     Layer.provide(SimpleWebAuthnVerifierLive),
     Layer.provide(AuthorityStorePgLive),
   ),
   WorkosAuthPluginLive,
   GitHubForgePluginLive,
+)
+
+/** @stability unstable */
+export const ControlPlaneHostLayer = Layer.mergeAll(
+  ControlPlaneEntitiesLayer.pipe(
+    Layer.provideMerge(ControlPlaneDependencyPortsLayer),
+  ),
+  ObservabilityRequestScopedLive,
+)
+
+/**
+ * Production host layer wiring `ControlPlaneHostLayer` directly to
+ * `ControlPlaneConfigLayer` so Cloudflare Workers (`ConfigProvider.fromEnvRecord(env)`)
+ * and self-hosted runners load every policy, secret, and observability setting
+ * through `effect/Config`.
+ *
+ * @stability unstable
+ */
+export const ControlPlaneHostFromConfigLayer = ControlPlaneHostLayer.pipe(
+  Layer.provide(ControlPlaneConfigLayer),
 )
 
 /**

@@ -1,12 +1,18 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Fn from 'effect/Function'
+import * as Layer from 'effect/Layer'
 import * as Logger from 'effect/Logger'
 import * as Match from 'effect/Match'
 import * as Metric from 'effect/Metric'
 import * as Rec from 'effect/Record'
 import * as References from 'effect/References'
-import { scrubCauseToErrorTag } from './DefectReporter.ts'
+import {
+  AnalyticsConfigFromConfig,
+  AnalyticsServiceLongLivedLayer,
+  AnalyticsServiceRequestScopedLayer,
+} from './AnalyticsService.ts'
+import { DefectReporterLive, scrubCauseToErrorTag } from './DefectReporter.ts'
 import { sanitizeTelemetryRecord, sanitizeTelemetryValue } from './Redaction.ts'
 
 const sanitizeOptionalAttributes = (
@@ -95,27 +101,101 @@ const RESERVED_LOG_FIELDS: ReadonlySet<string> = new Set([
   'causeTag',
 ])
 
+const formatRedactedLogEntry = (
+  options: Logger.Options<unknown>,
+): Readonly<Record<string, unknown>> => {
+  const annotations: Record<string, unknown> = {}
+  const currentAnnotations = options.fiber.getRef(
+    References.CurrentLogAnnotations,
+  )
+  for (const [key, value] of Rec.toEntries(currentAnnotations)) {
+    if (!RESERVED_LOG_FIELDS.has(key)) {
+      annotations[key] = value
+    }
+  }
+  const base: Record<string, unknown> = {
+    ...annotations,
+    timestamp: options.date.toISOString(),
+    level: options.logLevel,
+    message: sanitizeTelemetryValue(options.message),
+  }
+  if (options.cause.reasons.length > 0) {
+    base.causeTag = scrubCauseToErrorTag(options.cause)
+  }
+  return sanitizeTelemetryRecord(base)
+}
+
 export const makeRedactedLogger = (
   sink: (entry: Readonly<Record<string, unknown>>) => void,
 ): Logger.Logger<unknown, void> =>
   Logger.make((options) => {
-    const annotations: Record<string, unknown> = {}
-    const currentAnnotations = options.fiber.getRef(
-      References.CurrentLogAnnotations,
-    )
-    for (const [key, value] of Rec.toEntries(currentAnnotations)) {
-      if (!RESERVED_LOG_FIELDS.has(key)) {
-        annotations[key] = value
-      }
-    }
-    const base: Record<string, unknown> = {
-      ...annotations,
-      timestamp: options.date.toISOString(),
-      level: options.logLevel,
-      message: sanitizeTelemetryValue(options.message),
-    }
-    if (options.cause.reasons.length > 0) {
-      base.causeTag = scrubCauseToErrorTag(options.cause)
-    }
-    sink(sanitizeTelemetryRecord(base))
+    sink(formatRedactedLogEntry(options))
   })
+
+/**
+ * Installs a custom redacted log sink as the sole runtime logger (preserving
+ * `Logger.tracerLogger` so OTel spans continue capturing redacted events).
+ */
+export const makeRedactedLoggerLayer = (
+  sink: (entry: Readonly<Record<string, unknown>>) => void,
+): Layer.Layer<never> =>
+  Logger.layer([makeRedactedLogger(sink), Logger.tracerLogger], {
+    mergeWithExisting: false,
+  })
+
+/**
+ * Production structured console logger that passes every message, annotation,
+ * and cause tag through the normative Redaction Firewall before emission.
+ */
+export const RedactedConsoleLoggerLive: Layer.Layer<never> = Logger.layer(
+  [
+    Logger.withLeveledConsole(Logger.make(formatRedactedLogEntry)),
+    Logger.tracerLogger,
+  ],
+  { mergeWithExisting: false },
+)
+
+/**
+ * Composed Patchplane V2 Observability layer for serverless / Cloudflare Workers
+ * hosts (ADR 0013): installs the redacted console logger + tracer logger,
+ * `DefectReporterLive`, and `AnalyticsServiceRequestScopedLayer` (zero
+ * background fibers; caller flushes inside `ctx.waitUntil`).
+ *
+ * @stability unstable
+ */
+export const ObservabilityRequestScopedLive = Layer.mergeAll(
+  RedactedConsoleLoggerLive,
+  DefectReporterLive,
+  AnalyticsServiceRequestScopedLayer,
+)
+
+/**
+ * Composed Patchplane V2 Observability layer for long-lived self-hosted runners
+ * and CLI processes (ADR 0013): installs the redacted console logger + tracer
+ * logger, `DefectReporterLive`, and `AnalyticsServiceLongLivedLayer`.
+ *
+ * @stability unstable
+ */
+export const ObservabilityLongLivedLive = Layer.mergeAll(
+  RedactedConsoleLoggerLive,
+  DefectReporterLive,
+  AnalyticsServiceLongLivedLayer,
+)
+
+/**
+ * Serverless Observability layer wired directly to `effect/Config` via
+ * `AnalyticsConfigFromConfig`.
+ *
+ * @stability unstable
+ */
+export const ObservabilityRequestScopedFromConfigLive =
+  ObservabilityRequestScopedLive.pipe(Layer.provide(AnalyticsConfigFromConfig))
+
+/**
+ * Long-lived Observability layer wired directly to `effect/Config` via
+ * `AnalyticsConfigFromConfig`.
+ *
+ * @stability unstable
+ */
+export const ObservabilityLongLivedFromConfigLive =
+  ObservabilityLongLivedLive.pipe(Layer.provide(AnalyticsConfigFromConfig))

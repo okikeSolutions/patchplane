@@ -670,5 +670,65 @@ describe('Phase 0 Mechanical Architecture & Security Scenarios', () => {
           }),
         ),
     )
+
+    it.effect(
+      'Given Phase-2B workflows and PersistedQueue services, When scanned for reference-only workflow schemas and banned untilExecuted deduplication, Then zero untilExecuted strings or raw untrusted payload fields exist',
+      () =>
+        runEffectScenario(({ given, when, then }) =>
+          Effect.gen(function* () {
+            const entries = yield* given(
+              'all workspace files in packages/core/src/workflows and QueueDeadLetterService',
+              WorkspaceSnapshot,
+            )
+
+            const findings = yield* when(
+              'workflow and queue source files are inspected for untilExecuted and raw untrusted/credential fields',
+              Effect.sync(() => {
+                const violations: Array<string> = []
+                const bannedWorkflowFields = [
+                  'proposalText',
+                  'commentBody',
+                  'rawDiff',
+                  'authorization:',
+                  'cookie:',
+                  'bearerToken',
+                  'privateKey',
+                ]
+                for (const entry of entries) {
+                  if (
+                    Str.startsWith('packages/core/src/workflows/')(
+                      entry.file,
+                    ) &&
+                    !Str.endsWith('.test.ts')(entry.file)
+                  ) {
+                    for (const field of bannedWorkflowFields) {
+                      if (Str.includes(field)(entry.source)) {
+                        violations.push(`workflow_field:${entry.file}:${field}`)
+                      }
+                    }
+                  }
+                  if (
+                    (Str.startsWith('packages/core/src/')(entry.file) ||
+                      Str.startsWith('packages/plugins/src/')(entry.file) ||
+                      Str.startsWith('apps/')(entry.file)) &&
+                    !Str.endsWith('.test.ts')(entry.file) &&
+                    /deduplicate\s*:\s*['"]untilExecuted['"]/.test(entry.source)
+                  ) {
+                    violations.push(`banned_until_executed:${entry.file}`)
+                  }
+                }
+                return violations
+              }),
+            )
+
+            yield* then(
+              'zero workflow reference-only or queue deduplication violations exist',
+              Effect.sync(() => {
+                expect(findings).toEqual([])
+              }),
+            )
+          }),
+        ),
+    )
   })
 })

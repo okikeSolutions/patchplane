@@ -102,6 +102,29 @@ export const PatchReportId = Schema.NonEmptyString.pipe(
 )
 export type PatchReportId = typeof PatchReportId.Type
 
+export const SandboxId = Schema.NonEmptyString.pipe(Schema.brand('SandboxId'))
+export type SandboxId = typeof SandboxId.Type
+
+export const VirtualKeyId = Schema.NonEmptyString.pipe(
+  Schema.brand('VirtualKeyId'),
+)
+export type VirtualKeyId = typeof VirtualKeyId.Type
+
+export const Stage2DispatchId = Schema.NonEmptyString.pipe(
+  Schema.brand('Stage2DispatchId'),
+)
+export type Stage2DispatchId = typeof Stage2DispatchId.Type
+
+export const RedemptionNonceId = Schema.NonEmptyString.pipe(
+  Schema.brand('RedemptionNonceId'),
+)
+export type RedemptionNonceId = typeof RedemptionNonceId.Type
+
+export const QueueEntryId = Schema.NonEmptyString.pipe(
+  Schema.brand('QueueEntryId'),
+)
+export type QueueEntryId = typeof QueueEntryId.Type
+
 export const CommitSha = Schema.String.pipe(
   Schema.check(Schema.isPattern(/^[a-f0-9]{40}$/)),
   Schema.brand('CommitSha'),

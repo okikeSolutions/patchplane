@@ -11,6 +11,7 @@
     "./postgres/verifier-ledger-store-pg": "./src/postgres/verifier-ledger-store-pg.ts",
     "./workos/workos-auth-plugin": "./src/workos/workos-auth-plugin.ts",
     "./github/github-forge-plugin": "./src/github/github-forge-plugin.ts",
+    "./sandbox/daytona-sandbox-provider": "./src/sandbox/daytona-sandbox-provider.ts",
     "./webauthn/simplewebauthn-verifier": "./src/webauthn/simplewebauthn-verifier.ts"
   },
   "dependencies": {

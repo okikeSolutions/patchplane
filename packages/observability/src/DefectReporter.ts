@@ -2,6 +2,7 @@ import * as Cause from 'effect/Cause'
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
 import * as Ref from 'effect/Ref'
 import { sanitizeTelemetryRecord } from './Redaction.ts'
 
@@ -81,3 +82,23 @@ export const makeInMemoryDefectReporter = Effect.gen(function* () {
     read: Ref.get(ref),
   } as const
 })
+
+/**
+ * Reports a scrubbed defect to `DefectReporter` when one is present in the
+ * current runtime context, without adding a hard service requirement to pure
+ * core workflows or queue handlers.
+ */
+export const reportDefectIfConfigured = (input: {
+  readonly operation: string
+  readonly cause: Cause.Cause<unknown>
+  readonly attributes?: Readonly<Record<string, unknown>>
+}): Effect.Effect<void> =>
+  Effect.serviceOption(DefectReporter).pipe(
+    Effect.flatMap(
+      Option.match({
+        onNone: () => Effect.void,
+        onSome: (reporter) =>
+          reporter.report(input.operation, input.cause, input.attributes),
+      }),
+    ),
+  )
